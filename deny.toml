@@ -3,9 +3,15 @@ targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-
 
 [advisories]
 yanked = "deny"
+ignore = [
+    # The `rsa` crate can leak a private key through response times. It is only used to sign
+    # OAuth 1.0 RSA-SHA1 requests on the user's computer, where nobody can time it closely, and
+    # aws-lc-rs has no SHA-1 signing. No fixed version exists.
+    { id = "RUSTSEC-2023-0071", reason = "only signs OAuth 1.0 requests locally" },
+]
 
 [licenses]
-allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "CDLA-Permissive-2.0", "MPL-2.0"]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "CDLA-Permissive-2.0", "MPL-2.0", "0BSD", "BSL-1.0", "CC0-1.0"]
 private = { ignore = true }
 
 [bans]
