@@ -501,3 +501,33 @@ async fn a_login_in_the_url_is_sent() {
         Some("Basic Ym9iOnBAc3M=")
     );
 }
+
+#[tokio::test]
+async fn the_last_visualizer_is_kept() {
+    let (h, _log) = start().await;
+    let set = "pm.visualizer.set('<b>{{n}}</b>', {n: 1}, {strict: true})";
+    let go_with = async |scripts: Vec<serde_json::Value>| {
+        let items = json!([{"name": "r", "event": scripts, "request": format!("http://{h}/")}]);
+        go(&mut Session::default(), items, RunOptions::default())
+            .await
+            .0
+            .executions
+            .remove(0)
+            .visualizer
+    };
+    let v = go_with(vec![script("test", set), script("test", "1")])
+        .await
+        .unwrap();
+    assert_eq!(
+        v,
+        json!({"template": "<b>{{n}}</b>", "data": {"n": 1}, "options": {"strict": true}})
+    );
+    assert_eq!(
+        go_with(vec![script(
+            "test",
+            &format!("{set}; pm.visualizer.clear()")
+        )])
+        .await,
+        None
+    );
+}

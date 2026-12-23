@@ -700,3 +700,77 @@ fn an_open_environment_shows_what_scripts_changed(cx: &mut TestAppContext) {
             .any(|e| e.value() == Some("by script"))
     });
 }
+
+/// A WebSocket server that repeats what it gets.
+async fn repeating_server() -> String {
+    use futures_util::{SinkExt, StreamExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((s, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+                while let Some(Ok(m)) = ws.next().await {
+                    if let Ok(t) = m.to_text().map(|t| format!("again {t}")) {
+                        if m.is_text() {
+                            let _ = ws.send(t.into()).await;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    address
+}
+
+#[gpui_kit::test]
+fn a_websocket_tab_talks_and_comes_back(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let address = runtime.block_on(repeating_server());
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.click("new-connection");
+    ui.fill("connection-url", &format!("ws://{address}/"));
+    ui.click("connect");
+    ui.wait_for("Connected");
+    ui.click_label("Message");
+    ui.act(|w, cx| w.input("hello", cx));
+    ui.click("send-message");
+    ui.wait_for("Sent: hello");
+    ui.wait_for("Received: again hello");
+    ui.click("connect");
+    ui.wait_for("Not connected");
+    let app = ui.app.clone();
+    ui.act(|_, cx| app.update(cx, |a, cx| a.save_tabs(cx)));
+    let store = harkara_store::Store::open(&dir.path().join("h.db")).unwrap();
+    let workspace = store.workspaces().unwrap()[0].id.clone();
+    ui.until("autosave", |_, _| {
+        store
+            .tabs(&workspace)
+            .unwrap()
+            .iter()
+            .any(|t| t["connection"]["message"] == "hello")
+    });
+}
+
+#[gpui_kit::test]
+fn a_visualizer_opens_by_itself(cx: &mut TestAppContext) {
+    let (_runtime, host, _log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let script = json!([{"listen": "test", "script": {"exec": ["pm.visualizer.set('<b>{{n}}</b>', {n: 1})"]}}]);
+    ui.import(json!({"info": {"name": "V", "schema": "v2.1.0"}, "item": [{"name": "Chart", "event": script, "request": format!("http://{host}/")}]}));
+    ui.wait_for("GET Chart");
+    ui.click_label("GET Chart");
+    ui.wait_for("Chart");
+    ui.send();
+    ui.wait_for("Page");
+    ui.click("pretty");
+    ui.until("the page is gone", |w, _| {
+        w.find_all_by_label("Page").is_empty()
+    });
+}

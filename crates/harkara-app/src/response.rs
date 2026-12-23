@@ -1,6 +1,6 @@
 //! The response pane.
 
-use crate::{action_button, colors, tab_button};
+use crate::{action_button, colors, preview, tab_button};
 use gpui_kit::{
     assets::IconName,
     base::TestSupportExt,
@@ -15,7 +15,7 @@ use gpui_kit::{
     ImageFormat, ScrollStrategy, SharedString, StyledText, Subscription, UniformListScrollHandle,
     Window,
 };
-use harkara_desk::{assist::json_colors, backend::Outcome, document::Document};
+use harkara_desk::{assist::json_colors, backend::Outcome, document::Document, preview::Page};
 use harkara_http::{Response, Timing};
 use std::{sync::Arc, time::Duration};
 
@@ -36,6 +36,7 @@ enum Mode {
     Pretty,
     Raw,
     Preview,
+    Visualize,
 }
 
 pub struct ResponsePane {
@@ -50,6 +51,9 @@ pub struct ResponsePane {
     matches: Vec<usize>,
     current: usize,
     image: Option<Arc<Image>>,
+    /// The response as a page, if it is HTML.
+    page: Option<Arc<Page>>,
+    visualizer: Option<Arc<Page>>,
     timing_open: bool,
     _changes: Subscription,
 }
@@ -107,6 +111,8 @@ impl ResponsePane {
             matches: vec![],
             current: 0,
             image: None,
+            page: None,
+            visualizer: None,
             timing_open: false,
             _changes: changes,
         }
@@ -116,7 +122,16 @@ impl ResponsePane {
         self.sending = false;
         let response = outcome.response.as_deref();
         self.image = response.and_then(image_of);
-        self.mode = if self.image.is_some() {
+        let html = response.filter(|r| content_type(r).contains("html") && !r.body.is_empty());
+        self.page = html.map(|r| {
+            let kind = r.last().header("content-type").unwrap_or("text/html");
+            Arc::new(Page::html(&r.body, kind))
+        });
+        let visualizer = outcome.execution.visualizer.as_ref();
+        self.visualizer = visualizer.map(|v| Arc::new(Page::visualizer(v)));
+        self.mode = if self.visualizer.is_some() {
+            Mode::Visualize
+        } else if self.image.is_some() {
             Mode::Preview
         } else {
             Mode::Pretty
@@ -287,25 +302,31 @@ impl ResponsePane {
             .h(px(32.))
             .child(mode("pretty", "Pretty", Mode::Pretty, cx))
             .child(mode("raw", "Raw", Mode::Raw, cx))
-            .when(self.image.is_some(), |d| {
+            .when(self.image.is_some() || self.page.is_some(), |d| {
                 d.child(mode("preview", "Preview", Mode::Preview, cx))
             })
-            .child(div().flex_1())
-            .when(!small && self.mode != Mode::Preview, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(found),
-                )
-                .child(
-                    div().w(px(220.)).child(
-                        Input::new(&self.search)
-                            .xsmall()
-                            .aria_label("Search the response"),
-                    ),
-                )
+            .when(self.visualizer.is_some(), |d| {
+                d.child(mode("visualize", "Visualize", Mode::Visualize, cx))
             })
+            .child(div().flex_1())
+            .when(
+                !small && !matches!(self.mode, Mode::Preview | Mode::Visualize),
+                |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(found),
+                    )
+                    .child(
+                        div().w(px(220.)).child(
+                            Input::new(&self.search)
+                                .xsmall()
+                                .aria_label("Search the response"),
+                        ),
+                    )
+                },
+            )
             .child(
                 action_button("copy-body", IconName::Copy, "Copy the body").on_click(cx.listener(
                     |this, _, window, cx| {
@@ -321,7 +342,24 @@ impl ResponsePane {
                 action_button("save-body", IconName::Download, "Save to a file")
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
+        let page = match self.mode {
+            Mode::Preview => self.page.clone(),
+            Mode::Visualize => self.visualizer.clone(),
+            _ => None,
+        };
         let content = match &self.image {
+            _ if page.is_some() && !preview::SUPPORTED => div()
+                .p_4()
+                .text_color(cx.theme().muted_foreground)
+                .child("Previews need macOS or Windows. Save the response to open it in a browser.")
+                .into_any_element(),
+            _ if page.is_some() => div()
+                .id("page")
+                .test_support()
+                .aria_label("Page")
+                .size_full()
+                .children(page.map(preview::preview))
+                .into_any_element(),
             Some(image) if self.mode == Mode::Preview => div()
                 .size_full()
                 .p_3()

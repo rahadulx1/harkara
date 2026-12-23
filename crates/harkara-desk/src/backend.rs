@@ -1,5 +1,6 @@
 //! Owns the database and sends requests, so the window never waits for either.
 
+use crate::connection::{self, ChannelCommand, ChannelData, ChannelEvent, MethodInfo, Setup};
 use crate::document::{pretty_json, Document};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
@@ -7,10 +8,11 @@ use harkara_engine::{items, oauth2, run, send_item, Item, RunEvent, RunOptions, 
 use harkara_formats::{encode_component, export_v21, import, is_disabled, parse_data, Report};
 use harkara_http::{Client, ClientCert, CookieJar, Response};
 use harkara_model::{Auth, Collection, Fields, Node};
+use harkara_protocols::Channel;
 use harkara_store::{
     empty_environment, HistoryEntry, KeySource, Place, SearchHit, Store, TreeRow, Vault,
 };
-use harkara_vars::{Scope, ScopeKind};
+use harkara_vars::{Scope, ScopeKind, Variables};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -121,7 +123,21 @@ pub enum Command {
         item: Value,
         environment: Option<String>,
     },
-    /// Stops a request or a run.
+    /// Opens the connection of a tab, replacing the one it has.
+    Connect {
+        tab: u64,
+        setup: Setup,
+        environment: Option<String>,
+    },
+    /// Uses the open connection of a tab. Variables in messages are resolved.
+    Tell(u64, ChannelCommand),
+    /// Asks for the gRPC methods that a tab can call.
+    Methods {
+        tab: u64,
+        setup: Setup,
+        environment: Option<String>,
+    },
+    /// Stops a request, a run or a connection.
     Cancel(u64),
     /// Gets an OAuth 2.0 token for these auth settings, replacing a login that still waits.
     GetToken {
@@ -257,6 +273,15 @@ pub enum Event {
         tab: u64,
         result: Result<String, String>,
     },
+    /// What happened on a connection, oldest first.
+    Channel {
+        tab: u64,
+        events: Vec<ChannelEvent>,
+    },
+    Methods {
+        tab: u64,
+        result: Result<Vec<MethodInfo>, String>,
+    },
     RunStep {
         tab: u64,
         step: Arc<Execution>,
@@ -341,7 +366,7 @@ pub struct Outcome {
 }
 
 enum Message {
-    User(Command),
+    User(Box<Command>),
     Done(Box<Finished>),
     Token(Box<Login>),
     Quit,
@@ -368,7 +393,7 @@ struct Login {
 }
 
 enum Done {
-    Sent(Box<HistoryEntry>, Outcome),
+    Sent(Box<HistoryEntry>, Box<Outcome>),
     Ran(Option<String>),
 }
 
@@ -410,7 +435,7 @@ impl Backend {
     }
 
     pub fn send(&self, command: Command) {
-        let _ = self.messages.send(Message::User(command));
+        let _ = self.messages.send(Message::User(Box::new(command)));
     }
 }
 
@@ -444,6 +469,13 @@ struct Worker {
     /// Starting one takes a moment, so the next one is always ready.
     spare: Sandbox,
     running: HashMap<u64, oneshot::Sender<()>>,
+    channels: HashMap<
+        u64,
+        (
+            tokio::sync::mpsc::UnboundedSender<ChannelCommand>,
+            Variables,
+        ),
+    >,
 }
 
 impl Worker {
@@ -476,6 +508,7 @@ impl Worker {
             idle: vec![],
             spare: Session::warm_sandbox(),
             running: HashMap::new(),
+            channels: HashMap::new(),
             store,
             workspace,
             messages,
@@ -506,7 +539,7 @@ impl Worker {
     fn run(mut self, inbox: mpsc::Receiver<Message>) {
         while let Ok(message) = inbox.recv() {
             let result = match message {
-                Message::User(command) => self.command(command),
+                Message::User(command) => self.command(*command),
                 Message::Done(finished) => self.finish(*finished),
                 Message::Token(login) => self.finish_token(*login),
                 Message::Quit => break,
@@ -723,7 +756,54 @@ impl Worker {
                     self.emit(Event::RunDone { tab, error });
                 }
             }
+            Command::Connect {
+                tab,
+                setup,
+                environment,
+            } => {
+                if let Err(e) = self.connect(tab, setup, environment.as_deref()) {
+                    let events = vec![ChannelEvent::Closed {
+                        reason: e.to_string(),
+                        error: true,
+                    }];
+                    self.emit(Event::Channel { tab, events });
+                }
+            }
+            Command::Tell(tab, command) => {
+                if let Some((sender, variables)) = self.channels.get(&tab) {
+                    let command = match command {
+                        ChannelCommand::Message {
+                            name,
+                            data: ChannelData::Text(t),
+                        } => ChannelCommand::Message {
+                            name: name.map(|n| variables.resolve(&n)),
+                            data: ChannelData::Text(variables.resolve(&t)),
+                        },
+                        ChannelCommand::Subscribe(t) => {
+                            ChannelCommand::Subscribe(variables.resolve(&t))
+                        }
+                        other => other,
+                    };
+                    let _ = sender.send(command);
+                }
+            }
+            Command::Methods {
+                tab,
+                setup,
+                environment,
+            } => {
+                let variables = self.connection_variables(environment.as_deref())?;
+                let setup = setup.resolved(&variables);
+                let settings = self.request_settings()?.connection();
+                let (client, events) = (self.client.clone(), self.events.clone());
+                self.runtime.spawn(async move {
+                    let result = setup.schema(&client, &settings).await;
+                    let result = result.map(|s| connection::methods(&s));
+                    let _ = events.unbounded_send(Event::Methods { tab, result });
+                });
+            }
             Command::Cancel(tab) => {
+                self.channels.remove(&tab);
                 if let Some(cancel) = self.running.remove(&tab) {
                     let _ = cancel.send(());
                 }
@@ -1053,7 +1133,7 @@ impl Worker {
                 before,
                 vault,
                 session,
-                result: Done::Sent(Box::new(history), outcome),
+                result: Done::Sent(Box::new(history), Box::new(outcome)),
             })));
         });
         Ok(())
@@ -1299,6 +1379,79 @@ impl Worker {
         Ok(session)
     }
 
+    fn connection_variables(&self, environment: Option<&str>) -> Result<Variables, Failure> {
+        let mut variables = Variables::default();
+        let scopes = self.scopes(None, environment)?;
+        for (kind, scope) in SCOPES.into_iter().zip(scopes) {
+            *variables.scope_mut(kind) = scope;
+        }
+        Ok(variables)
+    }
+
+    fn connect(
+        &mut self,
+        tab: u64,
+        setup: Setup,
+        environment: Option<&str>,
+    ) -> Result<(), Failure> {
+        let variables = self.connection_variables(environment)?;
+        let setup = setup.resolved(&variables);
+        let settings = self.request_settings()?.connection();
+        let (client, events) = (self.client.clone(), self.events.clone());
+        let (cancel, mut cancelled) = oneshot::channel::<()>();
+        let (sender, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        self.running.insert(tab, cancel);
+        self.channels.insert(tab, (sender, variables));
+        self.runtime.spawn(async move {
+            let tell = |list: Vec<ChannelEvent>| {
+                let _ = events.unbounded_send(Event::Channel { tab, events: list });
+            };
+            let closed = |reason: String, error| vec![ChannelEvent::Closed { reason, error }];
+            let opened = tokio::select! {
+                opened = setup.open(&client, &settings) => opened,
+                asked = &mut cancelled => {
+                    // Without a message, a newer connection of the tab took over.
+                    if asked.is_ok() {
+                        tell(closed("Cancelled".into(), false));
+                    }
+                    return;
+                }
+            };
+            let Channel {
+                commands: out,
+                events: mut channel,
+            } = match opened {
+                Ok(c) => c,
+                Err(e) => return tell(closed(e, true)),
+            };
+            // Commands wait here when the server is slow, without holding back what it sends.
+            let write = async {
+                while let Some(c) = commands.recv().await {
+                    if out.send(c).await.is_err() {
+                        break;
+                    }
+                }
+                std::future::pending::<()>().await
+            };
+            let read = async {
+                let mut list = vec![];
+                while channel.recv_many(&mut list, 256).await > 0 {
+                    tell(std::mem::take(&mut list));
+                    // A server that sends faster than people can read has to wait.
+                    tokio::time::sleep(Duration::from_millis(16)).await;
+                }
+            };
+            tokio::select! {
+                () = read => {}
+                () = write => {}
+                asked = &mut cancelled => if asked.is_ok() {
+                    tell(closed("Connection closed".into(), false));
+                },
+            }
+        });
+        Ok(())
+    }
+
     fn start_run(
         &mut self,
         tab: u64,
@@ -1382,7 +1535,7 @@ impl Worker {
         self.emit(match done.result {
             Done::Sent(_, outcome) => Event::Sent {
                 tab,
-                outcome: Arc::new(outcome),
+                outcome: Arc::from(outcome),
             },
             Done::Ran(error) => Event::RunDone { tab, error },
         });

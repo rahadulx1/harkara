@@ -69,6 +69,8 @@ pub struct Execution {
     pub script_errors: Vec<ScriptError>,
     pub request_error: Option<String>,
     pub skipped: bool,
+    /// `template`, `data` and `options` of `pm.visualizer.set`.
+    pub visualizer: Option<serde_json::Value>,
 }
 
 impl Execution {
@@ -121,6 +123,7 @@ async fn execute(
     let take = |out: &mut Execution, phase: Phase| {
         out.assertions.extend(phase.assertions);
         out.script_errors.extend(phase.errors);
+        out.visualizer = phase.visualizer.or(out.visualizer.take());
         phase.next
     };
     let phase = run_phase(session, &mut item, "prerequest", None, cursor, emit).await;

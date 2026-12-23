@@ -10,6 +10,7 @@ harkara-engine = { version = "0.1.0", path = "../harkara-engine" }
 harkara-formats = { version = "0.1.0", path = "../harkara-formats" }
 harkara-http = { version = "0.1.0", path = "../harkara-http" }
 harkara-model.workspace = true
+harkara-protocols = { version = "0.1.0", path = "../harkara-protocols" }
 harkara-store = { version = "0.1.0", path = "../harkara-store" }
 harkara-vars.workspace = true
 memchr = "2.8.4"
@@ -21,3 +22,4 @@ uuid = "1.30.0"
 echo-server.workspace = true
 futures-util = "0.3.34"
 tempfile = "3.27.0"
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }

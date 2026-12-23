@@ -39,6 +39,17 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - OAuth tokens are never written into a collection. The login page must be http or https and the answer comes to 127.0.0.1.
 - Values that scripts set stay on this computer and are not exported.
 
+## Connection tabs
+
+- WebSocket, Socket.IO, MQTT and gRPC open in tabs of their own. They are kept with the open tabs, not in collections, because the v2.1 format has no place for them. An MQTT password typed there is stored as plain text in the local database.
+
+## Previews
+
+- HTML previews and `pm.visualizer` use the web view of the system through `wry`, on macOS and Windows. It is created when the preview opens and removed as soon as it leaves the screen. On Linux, `wry` cannot show a page inside a GPUI window, so there is no preview.
+- Scripts of HTML responses never run. Visualizer pages run scripts and may load libraries from the web, but have an origin of their own, no storage and no way to reach the app, files or other addresses.
+- The web view loads images and styles itself, so proxy and certificate settings of Harkara do not apply to them.
+- Visualizer templates are filled by Handlebars 4.7.8, inside that page.
+
 ## Other protocols
 
 - MQTT is version 3.1.1 and written here instead of using `rumqttc`, which cannot use our proxy and client certificates and depends on an old certificate library. It sends with QoS 0 or 1 and receives any.
@@ -93,7 +104,6 @@ times have not been measured.
 
 ## Not built yet
 
-- Phase 5: visualizer and HTML preview.
 - Phase 6: capture proxy. Mock server, load tests and documentation have no window.
 - Phase 7: WebSocket, Socket.IO, SSE, gRPC, MQTT, Unix sockets, HTTP/3, GraphQL explorer.
 - Phase 8: v3 YAML, git workspaces, `pm.require`.

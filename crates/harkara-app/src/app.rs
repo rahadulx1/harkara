@@ -1,7 +1,9 @@
 //! The main window: top bar, sidebar, tabs and console.
 
 use crate::{
-    action_button, method_color,
+    action_button,
+    connection::{ConnectionEvent, ConnectionTab},
+    method_color,
     request::{Parent, RequestEvent, RequestTab},
     runner::{RunnerEvent, RunnerTab},
     table::{Table, TableEvent, TableKind},
@@ -27,6 +29,7 @@ use gpui_kit::{
 };
 use harkara_desk::{
     backend::{combine, Backend, CollectionTree, Command, EnvironmentRow, Event, Ready},
+    connection::Setup,
     draft::{Draft, Row},
 };
 use harkara_store::{HistoryEntry, KeySource, Named};
@@ -55,6 +58,7 @@ pub(crate) enum Content {
     Request(Entity<RequestTab>),
     Environment(EnvironmentTab),
     Runner(Entity<RunnerTab>),
+    Connection(Entity<ConnectionTab>),
     /// Settings of a collection or folder, with its variables as loaded.
     Parent(Entity<RequestTab>, Vec<EnvironmentRow>),
 }
@@ -328,6 +332,16 @@ impl Harkara {
                     request.update(cx, |r, cx| r.set_token_result(result, cx));
                 }
             }
+            Event::Channel { tab, events } => {
+                if let Some(connection) = self.connection(tab) {
+                    connection.update(cx, |c, cx| c.events(events, cx));
+                }
+            }
+            Event::Methods { tab, result } => {
+                if let Some(connection) = self.connection(tab) {
+                    connection.update(cx, |c, cx| c.show_methods(result, cx));
+                }
+            }
             Event::RunStep { tab, step } => {
                 if let Some(runner) = self.runner(tab) {
                     runner.update(cx, |r, cx| r.step(step, cx));
@@ -392,6 +406,10 @@ impl Harkara {
         for saved in &ready.tabs {
             if saved["active"] == true {
                 active = self.tabs.len();
+            }
+            if saved["connection"].is_object() {
+                self.add_connection(Setup::from_value(&saved["connection"]), window, cx);
+                continue;
             }
             let draft = Draft::restore(&saved["original"], &saved["draft"]);
             let item = saved["item"].as_str().map(str::to_owned);
@@ -471,6 +489,44 @@ impl Harkara {
             _changes: vec![changes],
         });
         self.activate(self.tabs.len() - 1, window, cx);
+    }
+
+    fn connection(&self, id: u64) -> Option<Entity<ConnectionTab>> {
+        let tab = self.tabs.iter().find(|t| t.id == id)?;
+        match &tab.content {
+            Content::Connection(c) => Some(c.clone()),
+            _ => None,
+        }
+    }
+
+    fn add_connection(&mut self, setup: Setup, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.next_tab;
+        self.next_tab += 1;
+        let tab = cx.new(|cx| ConnectionTab::new(setup, window, cx));
+        let changes = cx.subscribe(&tab, move |this, tab, event, cx| {
+            let environment = this.environment.clone();
+            let setup = || tab.read(cx).setup().clone();
+            match event {
+                ConnectionEvent::Changed => this.changed(cx),
+                ConnectionEvent::Connect => this.send(Command::Connect {
+                    tab: id,
+                    setup: setup(),
+                    environment,
+                }),
+                ConnectionEvent::LoadMethods => this.send(Command::Methods {
+                    tab: id,
+                    setup: setup(),
+                    environment,
+                }),
+                ConnectionEvent::Cancel => this.send(Command::Cancel(id)),
+                ConnectionEvent::Tell(command) => this.send(Command::Tell(id, command.clone())),
+            }
+        });
+        self.tabs.push(Tab {
+            id,
+            content: Content::Connection(tab),
+            _changes: vec![changes],
+        });
     }
 
     pub(crate) fn active_request(&self) -> Option<(u64, Entity<RequestTab>)> {
@@ -841,6 +897,10 @@ impl Harkara {
         }
         let mut out = vec![];
         for (i, tab) in self.tabs.iter().enumerate() {
+            if let Content::Connection(c) = &tab.content {
+                let setup = c.read(cx).setup().to_value();
+                out.push(json!({"connection": setup, "active": i == self.active}));
+            }
             if let Content::Request(request) = &tab.content {
                 let request = request.read(cx);
                 out.push(json!({
@@ -968,6 +1028,7 @@ impl Harkara {
                         let title = format!("{} settings", p.read(cx).draft.name);
                         (title, String::new(), false)
                     }
+                    Content::Connection(c) => (c.read(cx).title(), String::new(), false),
                     Content::Runner(r) => {
                         (format!("Run {}", r.read(cx).name), String::new(), false)
                     }
@@ -1063,10 +1124,25 @@ impl Harkara {
                     .children(tabs),
             )
             .child(
-                div().px_1().flex().items_center().child(
-                    action_button("new-tab", IconName::Plus, "New tab")
-                        .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))),
-                ),
+                div()
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .child(
+                        action_button("new-tab", IconName::Plus, "New tab")
+                            .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))),
+                    )
+                    .child(
+                        action_button(
+                            "new-connection",
+                            IconName::Plug,
+                            "New WebSocket, Socket.IO, MQTT or gRPC connection",
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.add_connection(Setup::default(), window, cx);
+                            this.activate(this.tabs.len() - 1, window, cx);
+                        })),
+                    ),
             )
     }
 
@@ -1098,6 +1174,7 @@ impl Harkara {
                 )
                 .child(div().id("environment-table").flex_1().min_h_0().overflow_y_scroll().child(e.table.clone()))
                 .into_any_element(),
+            Some(Content::Connection(c)) => c.clone().into_any_element(),
             Some(Content::Runner(runner)) => runner.clone().into_any_element(),
             Some(Content::Parent(tab, _)) => tab.clone().into_any_element(),
             None => div().into_any_element(),
@@ -1226,6 +1303,7 @@ impl Harkara {
 
 impl Render for Harkara {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::preview::begin_frame(window, cx);
         // Without a focused element, shortcuts would not reach this view.
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);

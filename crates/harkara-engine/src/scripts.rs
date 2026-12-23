@@ -24,6 +24,7 @@ pub(crate) struct Phase {
     /// `Some(None)` stops the run.
     pub next: Option<Option<String>>,
     pub skip: bool,
+    pub visualizer: Option<Value>,
 }
 
 const SCOPES: [(&str, ScopeKind); 4] = [
@@ -95,6 +96,9 @@ pub(crate) async fn run_phase(
         }
         if let Some(next) = result["return"].get("nextRequest") {
             phase.next = Some(next.as_str().map(str::to_owned));
+        }
+        if let Some(v @ Value::Object(_)) = result["return"].get("visualizer") {
+            phase.visualizer = Some(v.clone());
         }
         if phase.skip {
             break;

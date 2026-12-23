@@ -1,7 +1,10 @@
 //! The desktop window. All work happens in `harkara-desk`; this crate only draws and listens.
 
 mod app;
+mod connection;
 mod dialogs;
+#[doc(hidden)]
+pub mod preview;
 mod request;
 mod response;
 mod runner;

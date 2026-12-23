@@ -11,3 +11,7 @@ require(path.join(modules, 'postman-sandbox/.cache/bootcode.browser.js'))((err, 
 });
 fs.writeFileSync(path.join(out, 'bridge.js'), require(path.join(modules, 'uvm/lib/bridge-client.js'))());
 fs.copyFileSync(path.join(modules, 'postman-sandbox/LICENSE.md'), path.join(out, 'LICENSE.md'));
+// Handlebars (MIT) comes with Newman. Templates of `pm.visualizer` use it.
+const handlebars = path.join(modules, 'handlebars');
+fs.copyFileSync(path.join(handlebars, 'dist/handlebars.min.js'), path.join(out, 'handlebars.js'));
+fs.copyFileSync(path.join(handlebars, 'LICENSE'), path.join(out, 'HANDLEBARS-LICENSE'));

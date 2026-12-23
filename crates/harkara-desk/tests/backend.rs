@@ -939,3 +939,116 @@ async fn scripts_of_other_collections_and_drafts_start_clean() {
         assert_eq!(name, "seen undefined");
     }
 }
+
+#[tokio::test]
+async fn a_connection_sends_receives_and_ends() {
+    use futures_util::{SinkExt, StreamExt};
+    use harkara_desk::connection::{message, ChannelCommand, ChannelData, ChannelEvent, Setup};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((s, _)) = listener.accept().await {
+            let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+            while let Some(Ok(m)) = ws.next().await {
+                if m.is_text() {
+                    let _ = ws.send(m).await;
+                }
+            }
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::Import(json!({"name": "E", "values": [{"key": "a", "value": address.to_string(), "enabled": true}, {"key": "who", "value": "Ann", "enabled": true}], "_postman_variable_scope": "environment"}).to_string()));
+    let environment = Some(
+        app.wait(|e| {
+            if let Event::Environments(e) = e {
+                e.first().map(|e| e.id.clone())
+            } else {
+                None
+            }
+        })
+        .await,
+    );
+    let setup = Setup {
+        url: "{{a}}/x".into(),
+        ..Default::default()
+    };
+    app.backend.send(Command::Connect {
+        tab: 5,
+        setup,
+        environment: environment.clone(),
+    });
+    app.backend
+        .send(Command::Tell(5, message("", "hi {{who}}".into())));
+    let mut seen = vec![];
+    while seen.len() < 2 {
+        seen.extend(
+            app.wait(|e| {
+                if let Event::Channel { tab: 5, events } = e {
+                    Some(events.clone())
+                } else {
+                    None
+                }
+            })
+            .await,
+        );
+    }
+    assert!(matches!(seen[0], ChannelEvent::Opened(_)));
+    assert_eq!(
+        seen[1],
+        ChannelEvent::Message {
+            name: None,
+            data: ChannelData::Text("hi Ann".into())
+        }
+    );
+    app.backend.send(Command::Tell(5, ChannelCommand::Close));
+    let end = app
+        .wait(|e| {
+            if let Event::Channel { events, .. } = e {
+                events.last().cloned()
+            } else {
+                None
+            }
+        })
+        .await;
+    assert!(
+        matches!(end, ChannelEvent::Closed { error: false, .. }),
+        "{end:?}"
+    );
+    // A tab that is closed while it connects, and an address without a server.
+    app.backend.send(Command::Connect {
+        tab: 5,
+        setup: Setup {
+            url: "127.0.0.1:1".into(),
+            ..Default::default()
+        },
+        environment: None,
+    });
+    let end = app
+        .wait(|e| {
+            if let Event::Channel { events, .. } = e {
+                events.last().cloned()
+            } else {
+                None
+            }
+        })
+        .await;
+    assert!(
+        matches!(end, ChannelEvent::Closed { error: true, .. }),
+        "{end:?}"
+    );
+}
+
+#[test]
+fn a_connection_setup_survives_a_restart() {
+    use harkara_desk::connection::{Kind, Setup};
+    let s = Setup {
+        kind: Kind::Grpc,
+        url: "u".into(),
+        protos: vec!["a.proto".into()],
+        method: "m".into(),
+        message: "{}".into(),
+        ..Default::default()
+    };
+    assert_eq!(Setup::from_value(&s.to_value()), s);
+}
