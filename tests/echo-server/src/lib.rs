@@ -209,6 +209,18 @@ async fn respond(r: &Received, log: &Log) -> (Vec<u8>, bool) {
             plain("200 OK", JSON, &echo)
         }
         ["status", code] => plain(&format!("{code} Custom Reason"), JSON, &echo),
+        ["graphql"] if r.body.windows(8).any(|w| w == b"__schema") => {
+            let text = r#"{"kind": "SCALAR", "name": "String"}"#;
+            let user = r#"{"kind": "OBJECT", "name": "User"}"#;
+            let answer = format!(
+                r#"{{"data": {{"__schema": {{"queryType": {{"name": "Query"}}, "types": [
+                {{"kind": "OBJECT", "name": "Query", "fields": [{{"name": "user", "type": {user},
+                  "args": [{{"name": "id", "type": {text}}}]}}]}},
+                {{"kind": "OBJECT", "name": "User", "fields": [{{"name": "email", "type": {text}, "args": []}}]}},
+                {text}]}}}}}}"#
+            );
+            plain("200 OK", JSON, answer.as_bytes())
+        }
         ["bytes", n] => plain("200 OK", "", &vec![b'x'; n.parse().unwrap_or(0)]),
         ["chunked"] => {
             let mut out =

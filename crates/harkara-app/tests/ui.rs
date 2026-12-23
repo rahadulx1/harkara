@@ -825,3 +825,36 @@ fn a_folder_stays_in_step_with_open_tabs(cx: &mut TestAppContext) {
         std::fs::read_to_string(&file).is_ok_and(|t| t.contains("http://mine"))
     });
 }
+
+#[gpui_kit::test]
+fn a_graphql_schema_helps_to_write_a_query(cx: &mut TestAppContext) {
+    let (_runtime, host, log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let url = format!("http://{}/graphql", host);
+    ui.import(json!({"info": {"name": "C", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "item": [{"name": "G", "request": {"method": "POST", "url": url,
+            "body": {"mode": "graphql", "graphql": {"query": "", "variables": ""}}}}]}));
+    ui.wait_for("POST G");
+    ui.click_label("POST G");
+    ui.until("the request is open", |w, _| {
+        w.try_find("section-body").is_some()
+    });
+    ui.click("section-body");
+    ui.click("load-schema");
+    ui.wait_for("Query");
+    ui.click_label("Query");
+    ui.wait_for("user");
+    ui.click_label("Use");
+    ui.click("send");
+    ui.until("the request arrives", |_, _| {
+        let log = log.lock().unwrap();
+        log.last().is_some_and(|r| {
+            let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap_or_default();
+            body["query"]
+                .as_str()
+                .is_some_and(|q| q.contains("user(id: $id)"))
+                && body["variables"] == json!({"id": ""})
+        })
+    });
+}

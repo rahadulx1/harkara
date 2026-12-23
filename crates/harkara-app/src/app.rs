@@ -369,6 +369,11 @@ impl Harkara {
                     request.update(cx, |r, cx| r.set_token_result(result, cx));
                 }
             }
+            Event::Schema { tab, result } => {
+                if let Some(request) = self.request(tab) {
+                    request.update(cx, |r, cx| r.set_schema(result, window, cx));
+                }
+            }
             Event::Channel { tab, events } => {
                 if let Some(connection) = self.connection(tab) {
                     connection.update(cx, |c, cx| c.events(events, cx));
@@ -597,6 +602,15 @@ impl Harkara {
                 });
             }
             RequestEvent::Cancel => this.send(Command::Cancel(id)),
+            RequestEvent::GetSchema => {
+                let tab = tab.read(cx);
+                this.send(Command::GetSchema {
+                    tab: id,
+                    item_id: tab.item_id.clone(),
+                    item: tab.draft.to_item(),
+                    environment: this.environment.clone(),
+                });
+            }
             event => this.token_event(id, &tab, event, cx),
         });
         self.tabs.push(Tab {
@@ -722,7 +736,7 @@ impl Harkara {
         });
         let changes = cx.subscribe(&tab, move |this, tab, event, cx| match event {
             RequestEvent::Changed => this.save_parent(id, cx),
-            RequestEvent::Send | RequestEvent::Cancel => {}
+            RequestEvent::Send | RequestEvent::Cancel | RequestEvent::GetSchema => {}
             event => this.token_event(id, &tab, event, cx),
         });
         self.tabs.push(Tab {

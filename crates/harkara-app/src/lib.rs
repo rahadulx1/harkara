@@ -3,6 +3,7 @@
 mod app;
 mod connection;
 mod dialogs;
+mod explorer;
 #[doc(hidden)]
 pub mod preview;
 mod request;

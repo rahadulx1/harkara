@@ -1267,6 +1267,9 @@ async fn a_conflict_is_shown_and_settled() {
     let text = "$kind: http-request\nurl: http://one\nmethod: GET\n";
     let file = folder.join("a.request.yaml");
     std::fs::write(&file, text).unwrap();
+    // Git is busy, so nothing is synced until both sides differ.
+    std::fs::create_dir(dir.path().join(".git")).unwrap();
+    std::fs::write(dir.path().join(".git/index.lock"), "").unwrap();
     let mut app = App::open(dir.path());
     app.backend.send(Command::OpenFolder(folder.clone()));
     let (collection, id) = app
@@ -1277,9 +1280,6 @@ async fn a_conflict_is_shown_and_settled() {
             _ => None,
         })
         .await;
-    // Git is busy, so nothing is synced until both sides differ.
-    std::fs::create_dir(dir.path().join(".git")).unwrap();
-    std::fs::write(dir.path().join(".git/index.lock"), "").unwrap();
     std::fs::write(&file, text.replace("one", "theirs")).unwrap();
     let mine = json!({"name": "a", "request": "http://mine"});
     app.backend.send(Command::Save {
@@ -1335,4 +1335,37 @@ async fn scripts_load_packages_next_to_the_database() {
         })
         .await;
     assert_eq!(text, "packed");
+}
+
+#[tokio::test]
+async fn a_schema_is_loaded_with_the_auth_of_the_collection() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.backend
+        .send(Command::Import(collection(&host.to_string())));
+    let id = app
+        .wait(|e| match e {
+            Event::Collections(c) if !c.is_empty() => Some(c[0].rows[0].id.clone()),
+            _ => None,
+        })
+        .await;
+    app.backend.send(Command::GetSchema {
+        tab: 3,
+        item_id: Some(id),
+        item: json!({"name": "G", "request": {"method": "GET", "url": "http://{{host}}/none"}}),
+        environment: None,
+    });
+    let result = app
+        .wait(|e| match e {
+            Event::Schema { tab: 3, result } => Some(result.clone()),
+            // Tests do not run.
+            Event::Log { text, .. } => panic!("{text}"),
+            _ => None,
+        })
+        .await;
+    assert!(result.unwrap_err().contains("no schema"));
+    let log = log.lock().unwrap();
+    assert_eq!(log[0].header("authorization"), Some("Bearer tok"));
+    assert!(String::from_utf8_lossy(&log[0].body).contains("__schema"));
 }

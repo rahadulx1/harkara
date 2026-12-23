@@ -6,4 +6,5 @@ pub mod connection;
 pub mod document;
 pub mod draft;
 pub mod folders;
+pub mod graphql;
 pub mod preview;

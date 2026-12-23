@@ -3,6 +3,7 @@
 use crate::connection::{self, ChannelCommand, ChannelData, ChannelEvent, MethodInfo, Setup};
 use crate::document::{pretty_json, Document};
 use crate::folders::{self, Link, Side};
+use crate::graphql::{Schema, INTROSPECTION};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
 use harkara_engine::{
@@ -179,6 +180,13 @@ pub enum Command {
         environment: Option<String>,
     },
     /// Opens the settings that a collection or folder shares with its requests.
+    /// Asks a GraphQL server for its schema, with the auth and scripts of this request.
+    GetSchema {
+        tab: u64,
+        item_id: Option<String>,
+        item: Value,
+        environment: Option<String>,
+    },
     OpenParent {
         collection: String,
         folder: Option<String>,
@@ -246,6 +254,11 @@ pub enum Command {
 
 #[derive(Debug, Clone)]
 pub enum Event {
+    /// The answer to `GetSchema`.
+    Schema {
+        tab: u64,
+        result: Result<Arc<Schema>, String>,
+    },
     Ready(Ready),
     Collections(Vec<CollectionTree>),
     Environments(Vec<harkara_store::Named>),
@@ -547,6 +560,16 @@ struct Worker {
             Variables,
         ),
     >,
+}
+
+struct Prepared {
+    request: Item,
+    /// The collection.
+    owner: Option<String>,
+    /// The variables before scripts change them.
+    before: [Scope; 3],
+    session: Session,
+    secrets: Secrets,
 }
 
 impl Worker {
@@ -940,6 +963,19 @@ impl Worker {
                     });
                 }
             }
+            Command::GetSchema {
+                tab,
+                item_id,
+                item,
+                environment,
+            } => {
+                if let Err(e) = self.get_schema(tab, item_id, item, environment) {
+                    self.emit(Event::Schema {
+                        tab,
+                        result: Err(e.to_string()),
+                    });
+                }
+            }
             Command::OpenParent { collection, folder } => {
                 let fields = self.parent(&collection, folder.as_deref())?;
                 let name = match &folder {
@@ -1310,15 +1346,53 @@ impl Worker {
         Ok([environment, collection, Scope::from_object(globals)])
     }
 
-    fn start(
+    fn get_schema(
         &mut self,
         tab: u64,
         item_id: Option<String>,
-        item: Value,
+        mut item: Value,
         environment: Option<String>,
     ) -> Result<(), Failure> {
-        let collection = match &item_id {
-            Some(id) => self.store.context_of(id, &item)?,
+        item["request"]["method"] = "POST".into();
+        item["request"]["body"] =
+            json!({"mode": "graphql", "graphql": {"query": INTROSPECTION, "variables": ""}});
+        let mut ready = self.prepare(item_id.as_deref(), &item, environment.as_deref())?;
+        // Tests are written for the real answer.
+        ready.request.after.clear();
+        let limit = &mut ready.session.settings.request_timeout;
+        *limit = limit.or(Some(Duration::from_secs(60)));
+        let (events, secrets) = (self.events.clone(), ready.secrets);
+        self.runtime.spawn(async move {
+            let mut response = None;
+            let mut emit = |event: RunEvent| match event {
+                RunEvent::Console { level, args } => log(&events, tab, level, &args, &secrets),
+                RunEvent::Response(r) => response = Some(r),
+                _ => {}
+            };
+            let done = send_item(&mut ready.session, ready.request, &mut emit).await;
+            let result = match response {
+                Some(r) => tokio::task::spawn_blocking(move || Schema::from_response(&r.body))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string())),
+                None => Err(done
+                    .request_error
+                    .unwrap_or_else(|| "there was no answer".into())),
+            };
+            let result = result.map(Arc::new);
+            let _ = events.unbounded_send(Event::Schema { tab, result });
+        });
+        Ok(())
+    }
+
+    /// Everything that sending a request needs.
+    fn prepare(
+        &mut self,
+        item_id: Option<&str>,
+        item: &Value,
+        environment: Option<&str>,
+    ) -> Result<Prepared, Failure> {
+        let collection = match item_id {
+            Some(id) => self.store.context_of(id, item)?,
             None => {
                 let mut c = Collection::new("");
                 c.items = vec![Node::from_value(item.clone())];
@@ -1328,22 +1402,40 @@ impl Worker {
         let request = items(&collection, &[])?
             .pop()
             .ok_or("there is no request to send")?;
-        let owner = item_id.as_deref().map(|id| self.store.collection_of(id));
+        let owner = item_id.map(|id| self.store.collection_of(id));
         let owner = owner.transpose()?;
-        let before = self.scopes(owner.as_deref(), environment.as_deref())?;
+        let before = self.scopes(owner.as_deref(), environment)?;
         let mut session = self.session(owner.as_deref(), &before)?;
         let text = collection.to_value().to_string();
-        let secrets = self.prepare_secrets(
-            &mut session,
-            owner.as_deref(),
-            environment.as_deref(),
-            &text,
-        )?;
+        let secrets = self.prepare_secrets(&mut session, owner.as_deref(), environment, &text)?;
         self.limit_access(
             &mut session,
             owner.as_deref(),
             std::slice::from_ref(&request),
         )?;
+        Ok(Prepared {
+            request,
+            owner,
+            before,
+            session,
+            secrets,
+        })
+    }
+
+    fn start(
+        &mut self,
+        tab: u64,
+        item_id: Option<String>,
+        item: Value,
+        environment: Option<String>,
+    ) -> Result<(), Failure> {
+        let Prepared {
+            request,
+            owner,
+            before,
+            mut session,
+            secrets,
+        } = self.prepare(item_id.as_deref(), &item, environment.as_deref())?;
         let vault = session.variables.vault.clone();
         let (cancel, cancelled) = oneshot::channel();
         self.running.insert(tab, cancel);

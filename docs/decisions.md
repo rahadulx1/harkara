@@ -64,6 +64,12 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - A package sees its own `globalThis`, and no `pm`.
 - Values that an ES module changes later, and `import` cycles, follow the rules of CommonJS.
 
+## GraphQL schemas
+
+- "Load schema" sends the introspection query with the address, auth, headers and pre-request scripts of the open request. Tests do not run.
+- The schema lives as long as the tab. Schema files cannot be imported.
+- "Use" adds an operation with all arguments as variables. Existing variables are not changed.
+
 ## Connection tabs
 
 - WebSocket, Socket.IO, MQTT and gRPC open in tabs of their own. They are kept with the open tabs, not in collections, because the v2.1 format has no place for them. An MQTT password typed there is stored as plain text in the local database.
@@ -130,6 +136,6 @@ times have not been measured.
 ## Not built yet
 
 - Phase 6: Mock server, capture proxy, load tests and documentation have no window.
-- Phase 7: HTTP/3, GraphQL explorer.
+- Phase 7: HTTP/3.
 - Release: installers, signing, updates, crash reports, benchmarks in CI.
 - Window: drag and drop, multiple selection, side-by-side layout.

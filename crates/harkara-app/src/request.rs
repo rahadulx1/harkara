@@ -1,7 +1,9 @@
 //! A request tab: the builder on top and the response below.
 
 use crate::{
-    action_button, method_color,
+    action_button,
+    explorer::{Explorer, Insert},
+    method_color,
     response::ResponsePane,
     tab_button,
     table::{Table, TableEvent, TableKind},
@@ -19,7 +21,7 @@ use gpui_kit::{
         },
         menu::{DropdownMenu, PopupMenuItem},
         resizable::{resizable_panel, v_resizable},
-        ActiveTheme, Selectable, Sizable, WindowExt,
+        ActiveTheme, Disableable, Selectable, Sizable, WindowExt,
     },
     deferred, div, point,
     prelude::*,
@@ -31,6 +33,7 @@ use harkara_desk::{
     backend::{Inherited, Outcome, Variable},
     document::pretty_json,
     draft::{BodyKind, Draft, Row},
+    graphql::{Schema, Word},
 };
 use harkara_model::Request;
 use harkara_vars::{Scope, ScopeKind, Variables};
@@ -48,6 +51,8 @@ pub enum RequestEvent {
     Changed,
     Send,
     Cancel,
+    /// Load the GraphQL schema of the server.
+    GetSchema,
 }
 
 /// OAuth 2.0 grant types as Postman stores them.
@@ -281,7 +286,25 @@ const SETTINGS: [(&str, &str, bool); 7] = [
 /// Suggests variables, and the `pm` API in scripts.
 struct Suggest {
     variables: Rc<RefCell<Vec<Variable>>>,
-    script: bool,
+    kind: Code,
+}
+
+#[derive(Clone)]
+enum Code {
+    Text,
+    Script,
+    GraphQl(SharedSchema),
+}
+
+type SharedSchema = Rc<RefCell<Option<Arc<Schema>>>>;
+
+enum SchemaState {
+    Missing,
+    Loading,
+    Ready {
+        explorer: Entity<Explorer>,
+        _inserts: Subscription,
+    },
 }
 
 impl CompletionProvider for Suggest {
@@ -298,7 +321,31 @@ impl CompletionProvider for Suggest {
         let line_start = text.position_to_offset(&lsp_types::Position::new(line, 0));
         let before = text.slice(line_start..offset).to_string();
         let mut found = vec![];
-        let start = if self.script {
+        if let Code::GraphQl(schema) = &self.kind {
+            let schema = schema.borrow();
+            let in_variable = open_variable(&before, before.len()).is_some();
+            if let Some(schema) = schema.as_ref().filter(|_| !in_variable) {
+                let all = text.to_string();
+                let (start, words) = schema.complete(&all, offset);
+                let range = Range::new(
+                    text.offset_to_position(start),
+                    text.offset_to_position(offset),
+                );
+                let item = |w: Word| CompletionItem {
+                    filter_text: Some(w.text.clone()),
+                    label: w.text.clone(),
+                    detail: Some(w.detail).filter(|d| !d.is_empty()),
+                    text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+                        range,
+                        new_text: w.text,
+                    })),
+                    ..Default::default()
+                };
+                let items = words.into_iter().map(item).collect();
+                return Task::ready(Ok(CompletionResponse::Array(items)));
+            }
+        }
+        let start = if matches!(self.kind, Code::Script) {
             let (start, words) = script_words(&before, before.len());
             found.extend(
                 words
@@ -356,6 +403,8 @@ pub struct RequestTab {
     raw: Entity<EditorState>,
     query: Entity<EditorState>,
     query_variables: Entity<EditorState>,
+    schema: SharedSchema,
+    schema_state: SchemaState,
     before: Entity<EditorState>,
     after: Entity<EditorState>,
     editing_after: bool,
@@ -383,10 +432,11 @@ impl RequestTab {
         cx: &mut Context<Self>,
     ) -> Self {
         let variables = Rc::new(RefCell::new(vec![]));
-        let editor = |language: &str, script: bool, window: &mut Window, cx: &mut Context<Self>| {
+        let schema = SharedSchema::default();
+        let editor = |language: &str, kind: Code, window: &mut Window, cx: &mut Context<Self>| {
             let provider = Rc::new(Suggest {
                 variables: variables.clone(),
-                script,
+                kind,
             });
             cx.new(|cx| {
                 let mut state = EditorState::new(window, cx)
@@ -410,11 +460,13 @@ impl RequestTab {
             form: table(TableKind::Form, window, cx),
             url_encoded: table(TableKind::UrlEncoded, window, cx),
             file: cx.new(|cx| InputState::new(window, cx).placeholder("Path of the file to send")),
-            raw: editor("text", false, window, cx),
-            query: editor("text", false, window, cx),
-            query_variables: editor("json", false, window, cx),
-            before: editor("javascript", true, window, cx),
-            after: editor("javascript", true, window, cx),
+            raw: editor("text", Code::Text, window, cx),
+            query: editor("text", Code::GraphQl(schema.clone()), window, cx),
+            query_variables: editor("json", Code::Text, window, cx),
+            before: editor("javascript", Code::Script, window, cx),
+            after: editor("javascript", Code::Script, window, cx),
+            schema,
+            schema_state: SchemaState::Missing,
             editing_after: true,
             auth: vec![],
             token: None,
@@ -1068,6 +1120,51 @@ impl RequestTab {
         cx.notify();
     }
 
+    pub fn set_schema(
+        &mut self,
+        result: Result<Arc<Schema>, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.schema_state = SchemaState::Missing;
+        match result {
+            Ok(schema) => {
+                *self.schema.borrow_mut() = Some(schema.clone());
+                let explorer = cx.new(|cx| Explorer::new(schema, window, cx));
+                let inserts = cx.subscribe_in(&explorer, window, Self::insert_operation);
+                self.schema_state = SchemaState::Ready {
+                    explorer,
+                    _inserts: inserts,
+                };
+            }
+            Err(e) => window.push_notification(format!("Could not load the schema: {e}"), cx),
+        }
+        cx.notify();
+    }
+
+    /// Adds an operation to the query. Its variables are only added when there are none.
+    fn insert_operation(
+        &mut self,
+        _: &Entity<Explorer>,
+        Insert(query, variables): &Insert,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let old = self.draft.query.trim_end();
+        let query = match old.is_empty() {
+            true => query.clone(),
+            false => format!("{old}\n\n{query}"),
+        };
+        self.query
+            .update(cx, |s, cx| s.replace_all(query, window, cx));
+        let is_free = matches!(self.draft.query_variables.trim(), "" | "{}");
+        if is_free && variables.as_object().is_some_and(|v| !v.is_empty()) {
+            let text = serde_json::to_string_pretty(variables).unwrap_or_default();
+            self.query_variables
+                .update(cx, |s, cx| s.replace_all(text, window, cx));
+        }
+    }
+
     pub fn auth_value(&self) -> serde_json::Value {
         self.draft.to_item()["request"]["auth"].clone()
     }
@@ -1137,6 +1234,26 @@ impl RequestTab {
                         })),
                 );
         }
+        if self.draft.body == BodyKind::GraphQl {
+            let is_loading = matches!(self.schema_state, SchemaState::Loading);
+            let label = match &self.schema_state {
+                SchemaState::Missing => "Load schema",
+                SchemaState::Loading => "Loading the schema…",
+                SchemaState::Ready { .. } => "Reload schema",
+            };
+            bar = bar.child(div().flex_1()).child(
+                Button::new("load-schema")
+                    .xsmall()
+                    .ghost()
+                    .label(label)
+                    .disabled(is_loading)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.schema_state = SchemaState::Loading;
+                        cx.emit(RequestEvent::GetSchema);
+                        cx.notify();
+                    })),
+            );
+        }
         let editor = |state: &Entity<EditorState>, label: &'static str| {
             Editor::new(state)
                 .aria_label(label)
@@ -1166,6 +1283,16 @@ impl RequestTab {
             BodyKind::GraphQl => div()
                 .size_full()
                 .flex()
+                .children(match &self.schema_state {
+                    SchemaState::Ready { explorer, .. } => Some(
+                        div()
+                            .w(px(260.))
+                            .h_full()
+                            .flex_none()
+                            .child(explorer.clone()),
+                    ),
+                    _ => None,
+                })
                 .child(
                     div()
                         .flex_1()
