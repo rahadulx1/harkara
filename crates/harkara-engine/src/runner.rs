@@ -22,6 +22,8 @@ pub struct RunOptions {
     pub delay: Duration,
     /// Stop at the first failure.
     pub bail: bool,
+    /// Limit for the whole run.
+    pub timeout: Option<Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,7 +84,7 @@ impl Execution {
 pub struct RunSummary {
     pub iterations: usize,
     pub executions: Vec<Execution>,
-    /// Why the run could not start.
+    /// Why the run could not start or finish.
     pub error: Option<String>,
 }
 
@@ -207,6 +209,7 @@ pub async fn run(
             .rposition(|i| i.id == name)
             .or_else(|| items.iter().rposition(|i| i.name == name))
     };
+    let deadline = options.timeout.map(|t| tokio::time::Instant::now() + t);
     let mut first = true;
     for iteration in 0..cycles {
         emit(RunEvent::Iteration(iteration));
@@ -226,7 +229,15 @@ pub async fn run(
                 length: items.len(),
                 cycles,
             };
-            let (execution, next) = execute(session, item.clone(), cursor, emit).await;
+            let step = execute(session, item.clone(), cursor, emit);
+            let step = match deadline {
+                Some(at) => tokio::time::timeout_at(at, step).await,
+                None => Ok(step.await),
+            };
+            let Ok((execution, next)) = step else {
+                summary.error = Some("the run timed out".into());
+                return summary;
+            };
             let failed = execution.failures() > 0;
             summary.executions.push(execution);
             if failed && options.bail {

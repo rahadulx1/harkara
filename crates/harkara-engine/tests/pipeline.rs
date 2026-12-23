@@ -227,3 +227,16 @@ async fn pre_request_scripts_can_change_the_request() {
         ("/post?q=2", Some("val"), &b"changed"[..])
     );
 }
+
+#[tokio::test]
+async fn a_run_stops_when_its_time_is_up() {
+    let (h, _) = start().await;
+    let options = RunOptions {
+        timeout: Some(std::time::Duration::from_millis(300)),
+        ..Default::default()
+    };
+    let items = json!([{"name": "a", "request": format!("http://{h}/a")}, {"name": "b", "request": format!("http://{h}/delay/5000")}]);
+    let (s, _) = go(&mut Session::default(), items, options).await;
+    assert_eq!(s.executions.len(), 1);
+    assert!(s.error.unwrap().contains("timed out"));
+}
