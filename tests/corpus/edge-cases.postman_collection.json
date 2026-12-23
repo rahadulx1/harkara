@@ -1,26 +1,547 @@
-{"info":{"_postman_id":"11111111-1111-4111-8111-111111111111","name":"Edge cases","description":{"content":"text","type":"text/markdown"},"schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json","_exporter_id":"0"},
-"item":[
-{"name":"String request","request":"{{base}}/get"},
-{"name":"Null fields","event":null,"request":{"method":"GET","header":null,"url":{"raw":"{{base}}/get?a=1&b=2","host":["{{base}}"],"path":["get"],"query":[{"key":"a","value":"1"},{"key":"b","value":"2","disabled":true,"description":null}]},"description":null},"response":[]},
-{"name":"Folder","item":[{"name":"Path variables","request":{"method":"GET","header":[{"key":"X-Case-Kept","value":"{{nested_{{env}}}}"},{"key":"X-Off","value":"1","disabled":true}],"url":{"raw":"{{base}}/users/:id/a b","host":["{{base}}"],"path":["users",":id","a b"],"variable":[{"key":"id","value":"4 2"}]}},"response":[{"name":"saved","originalRequest":{"method":"GET","header":[],"url":{"raw":"{{base}}/users/1"}},"status":"OK","code":200,"_postman_previewlanguage":"json","header":[],"cookie":[],"body":"{}"}]},
-{"name":"Empty folder","item":[]}],"auth":{"type":"bearer","bearer":[{"key":"token","value":"{{token}}","type":"string"}]}},
-{"name":"Raw JSON","protocolProfileBehavior":{"disableBodyPruning":true},"request":{"auth":{"type":"noauth"},"method":"POST","header":[],"body":{"mode":"raw","raw":"{\n  // comment\n  \"n\": \"{{env}}\"\n}","options":{"raw":{"language":"json"}}},"url":"{{base}}/post"}},
-{"name":"Urlencoded","request":{"method":"POST","header":[],"body":{"mode":"urlencoded","urlencoded":[{"key":"a b","value":"1&2","type":"text"},{"key":"dup","value":"x"},{"key":"z","value":"বাংলা!'()*~"},{"key":"dup","value":"y"},{"key":"off","value":"n","disabled":true}]},"url":"{{base}}/post"}},
-{"name":"Form data","request":{"method":"POST","header":[],"body":{"mode":"formdata","formdata":[{"key":"t","value":"v","type":"text"},{"key":"ct","value":"{}","type":"text","contentType":"application/json"},{"key":"q\"uote","value":"line1\nline2","type":"text"}]},"url":"{{base}}/post"}},
-{"name":"GraphQL","request":{"method":"POST","header":[],"body":{"mode":"graphql","graphql":{"query":"query Q($a: Int) { x(a: $a) }","variables":"{\"a\": 1}"}},"url":"{{base}}/post"}},
-{"name":"Basic auth","request":{"auth":{"type":"basic","basic":[{"key":"password","value":"p:ä","type":"string"},{"key":"username","value":"user","type":"string"}]},"method":"GET","url":"{{base}}/get"}},
-{"name":"API key in query","request":{"auth":{"type":"apikey","apikey":[{"key":"in","value":"query"},{"key":"key","value":"k"},{"key":"value","value":"v 1"}]},"method":"GET","url":"{{base}}/get?x=1"}},
-{"name":"API key in header","request":{"auth":{"type":"apikey","apikey":[{"key":"key","value":"X-Key"},{"key":"value","value":"v"}]},"method":"GET","url":"{{base}}/get"}},
-{"name":"GET prunes body","request":{"method":"GET","body":{"mode":"raw","raw":"dropped"},"url":"{{base}}/get"}},
-{"name":"GET keeps body","protocolProfileBehavior":{"disableBodyPruning":true},"request":{"method":"GET","body":{"mode":"raw","raw":"kept"},"url":"{{base}}/get"}},
-{"name":"Custom method","request":{"method":"PROPFIND","header":[{"key":"user-agent","value":"mine"},{"key":"X-Dup","value":"1"},{"key":"X-Dup","value":"2"}],"url":"{{base}}/any"}},
-{"name":"Redirect","request":{"method":"POST","body":{"mode":"raw","raw":"x"},"url":"{{base}}/redirect/302?to=/get?from=redirect"}},
-{"name":"Redirect 307","request":{"method":"POST","body":{"mode":"raw","raw":"x"},"url":"{{base}}/redirect/307?to=/post"}},
-{"name":"Cookies set","request":{"method":"GET","url":"{{base}}/cookies/set?sid=abc"}},
-{"name":"Cookies sent","request":{"method":"GET","url":"{{base}}/get"}},
-{"name":"Empty body","request":{"method":"POST","url":"{{base}}/post"}},
-{"name":"Encoding","request":{"method":"GET","url":"{{base}}/a%20b/ü?q='<>\"&r=a+b&s=%zz&t="}}
-],
-"event":[{"listen":"prerequest","script":{"type":"text/javascript","exec":[""]}}],
-"variable":[{"key":"env","value":"dev"},{"key":"nested_dev","value":"deep"},{"key":"token","value":"tok"}],
-"x_future":{"kept":true}}
+{
+  "info": {
+    "_postman_id": "11111111-1111-4111-8111-111111111111",
+    "name": "Edge cases",
+    "description": {
+      "content": "text",
+      "type": "text/markdown"
+    },
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "0"
+  },
+  "item": [
+    {
+      "name": "String request",
+      "request": "{{base}}/get"
+    },
+    {
+      "name": "Null fields",
+      "event": null,
+      "request": {
+        "method": "GET",
+        "header": null,
+        "url": {
+          "raw": "{{base}}/get?a=1&b=2",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "get"
+          ],
+          "query": [
+            {
+              "key": "a",
+              "value": "1"
+            },
+            {
+              "key": "b",
+              "value": "2",
+              "disabled": true,
+              "description": null
+            }
+          ]
+        },
+        "description": null
+      },
+      "response": []
+    },
+    {
+      "name": "Folder",
+      "item": [
+        {
+          "name": "Path variables",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Case-Kept",
+                "value": "{{nested_{{env}}}}"
+              },
+              {
+                "key": "X-Off",
+                "value": "1",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/users/:id/a b",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "users",
+                ":id",
+                "a b"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "4 2"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "saved",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base}}/users/1"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [],
+              "cookie": [],
+              "body": "{}"
+            }
+          ]
+        },
+        {
+          "name": "Empty folder",
+          "item": []
+        }
+      ],
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{token}}",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Raw JSON",
+      "protocolProfileBehavior": {
+        "disableBodyPruning": true
+      },
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  // comment\n  \"n\": \"{{env}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{base}}/post"
+      }
+    },
+    {
+      "name": "Urlencoded",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "a b",
+              "value": "1&2",
+              "type": "text"
+            },
+            {
+              "key": "dup",
+              "value": "x"
+            },
+            {
+              "key": "z",
+              "value": "বাংলা!'()*~"
+            },
+            {
+              "key": "dup",
+              "value": "y"
+            },
+            {
+              "key": "off",
+              "value": "n",
+              "disabled": true
+            }
+          ]
+        },
+        "url": "{{base}}/post"
+      }
+    },
+    {
+      "name": "Form data",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "t",
+              "value": "v",
+              "type": "text"
+            },
+            {
+              "key": "ct",
+              "value": "{}",
+              "type": "text",
+              "contentType": "application/json"
+            },
+            {
+              "key": "q\"uote",
+              "value": "line1\nline2",
+              "type": "text"
+            }
+          ]
+        },
+        "url": "{{base}}/post"
+      }
+    },
+    {
+      "name": "GraphQL",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "graphql",
+          "graphql": {
+            "query": "query Q($a: Int) { x(a: $a) }",
+            "variables": "{\"a\": 1}"
+          }
+        },
+        "url": "{{base}}/post"
+      }
+    },
+    {
+      "name": "Basic auth",
+      "request": {
+        "auth": {
+          "type": "basic",
+          "basic": [
+            {
+              "key": "password",
+              "value": "p:ä",
+              "type": "string"
+            },
+            {
+              "key": "username",
+              "value": "user",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "GET",
+        "url": "{{base}}/get"
+      }
+    },
+    {
+      "name": "API key in query",
+      "request": {
+        "auth": {
+          "type": "apikey",
+          "apikey": [
+            {
+              "key": "in",
+              "value": "query"
+            },
+            {
+              "key": "key",
+              "value": "k"
+            },
+            {
+              "key": "value",
+              "value": "v 1"
+            }
+          ]
+        },
+        "method": "GET",
+        "url": "{{base}}/get?x=1"
+      }
+    },
+    {
+      "name": "API key in header",
+      "request": {
+        "auth": {
+          "type": "apikey",
+          "apikey": [
+            {
+              "key": "key",
+              "value": "X-Key"
+            },
+            {
+              "key": "value",
+              "value": "v"
+            }
+          ]
+        },
+        "method": "GET",
+        "url": "{{base}}/get"
+      }
+    },
+    {
+      "name": "GET prunes body",
+      "request": {
+        "method": "GET",
+        "body": {
+          "mode": "raw",
+          "raw": "dropped"
+        },
+        "url": "{{base}}/get"
+      }
+    },
+    {
+      "name": "GET keeps body",
+      "protocolProfileBehavior": {
+        "disableBodyPruning": true
+      },
+      "request": {
+        "method": "GET",
+        "body": {
+          "mode": "raw",
+          "raw": "kept"
+        },
+        "url": "{{base}}/get"
+      }
+    },
+    {
+      "name": "Custom method",
+      "request": {
+        "method": "PROPFIND",
+        "header": [
+          {
+            "key": "user-agent",
+            "value": "mine"
+          },
+          {
+            "key": "X-Dup",
+            "value": "1"
+          },
+          {
+            "key": "X-Dup",
+            "value": "2"
+          }
+        ],
+        "url": "{{base}}/any"
+      }
+    },
+    {
+      "name": "Redirect",
+      "request": {
+        "method": "POST",
+        "body": {
+          "mode": "raw",
+          "raw": "x"
+        },
+        "url": "{{base}}/redirect/302?to=/get?from=redirect"
+      }
+    },
+    {
+      "name": "Redirect 307",
+      "request": {
+        "method": "POST",
+        "body": {
+          "mode": "raw",
+          "raw": "x"
+        },
+        "url": "{{base}}/redirect/307?to=/post"
+      }
+    },
+    {
+      "name": "Cookies set",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/cookies/set?sid=abc"
+      }
+    },
+    {
+      "name": "Cookies sent",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/get"
+      }
+    },
+    {
+      "name": "Cookies with raw body",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/post",
+        "header": [],
+        "body": {
+          "mode": "raw",
+          "raw": "x"
+        }
+      }
+    },
+    {
+      "name": "Cookies with form",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/post",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "a",
+              "value": "1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Cookies with multipart",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/post",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "a",
+              "value": "1",
+              "type": "text"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Own cookie header",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/post",
+        "header": [
+          {
+            "key": "cookie",
+            "value": "mine=1"
+          },
+          {
+            "key": "X-Last",
+            "value": "1"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "x"
+        }
+      }
+    },
+    {
+      "name": "Own content type",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/post",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/x-www-form-urlencoded; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "a",
+              "value": "1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Own host on redirect",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/redirect/302?to=/get",
+        "header": [
+          {
+            "key": "Host",
+            "value": "custom.test"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Post redirect",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/redirect/303?to=/get",
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "a",
+              "value": "1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Form redirect 308",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/redirect/308?to=/post",
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "a",
+              "value": "1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Empty body",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/post"
+      }
+    },
+    {
+      "name": "Encoding",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/a%20b/ü?q='<>\"&r=a+b&s=%zz&t="
+      }
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          ""
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "env",
+      "value": "dev"
+    },
+    {
+      "key": "nested_dev",
+      "value": "deep"
+    },
+    {
+      "key": "token",
+      "value": "tok"
+    }
+  ],
+  "x_future": {
+    "kept": true
+  }
+}

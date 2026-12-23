@@ -18,13 +18,13 @@ httparse = "1.10.1"
 memmap2 = "0.9.12"
 mime_guess = "2.0.5"
 rand = "0.10.5"
-rustls = { version = "0.23.49", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "tls12", "logging"] }
 rustls-platform-verifier = "0.7.1"
 serde_json.workspace = true
 tempfile = "3.27.0"
 thiserror.workspace = true
 tokio.workspace = true
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12", "logging"] }
 url = "2.5.9"
 zstd = "0.14.6"
 

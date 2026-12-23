@@ -1,16 +1,209 @@
-{"info":{"_postman_id":"22222222-2222-4222-8222-222222222222","name":"Scripts","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
-"item":[
-{"name":"Folder","event":[{"listen":"prerequest","script":{"exec":["pm.variables.set('order', (pm.variables.get('order')||'') + 'F');"]}},{"listen":"test","script":{"exec":"pm.test('folder test', () => pm.expect(pm.variables.get('order')).to.equal('CFR'));"}}],
-"item":[{"name":"Assertions","event":[{"listen":"prerequest","script":{"exec":["pm.variables.set('order', pm.variables.get('order') + 'R');","pm.request.headers.add({key:'X-From-Script', value: pm.info.requestName});","pm.environment.set('fromPre', 'yes');"]}},
-{"listen":"test","script":{"exec":["pm.test('status', () => pm.response.to.have.status(200));","pm.test('fails', () => pm.expect(1).to.equal(2));","pm.test.skip('skipped', () => {});","pm.test('async', (done) => setTimeout(() => done(), 5));","pm.test('schema', () => pm.response.to.have.jsonSchema({type:'object', required:['method']}));","pm.test('header', () => pm.response.to.have.header('content-type'));","const j = pm.response.json();","pm.globals.set('method', j.method);","pm.collectionVariables.set('cv', {a: 1});","console.log('hello', {a: [1]});"]}}],
-"request":{"method":"GET","url":"{{base}}/get?v={{fromPre}}"}}]},
-{"name":"Libraries","event":[{"listen":"test","script":{"exec":["const _ = require('lodash'), moment = require('moment'), CryptoJS = require('crypto-js'), cheerio = require('cheerio'), uuid = require('uuid'), xml2js = require('xml2js'), Ajv = require('ajv'), parse = require('csv-parse/lib/sync');","pm.test('lodash', () => pm.expect(_.chunk([1,2,3], 2)).to.eql([[1,2],[3]]));","pm.test('moment', () => pm.expect(moment.utc('2020-01-02').format('DD/MM/YYYY')).to.equal('02/01/2020'));","pm.test('crypto-js', () => pm.expect(CryptoJS.HmacSHA256('a', 'k').toString()).to.have.length(64));","pm.test('cheerio', () => pm.expect(cheerio.load('<p>x</p>')('p').text()).to.equal('x'));","pm.test('uuid', () => pm.expect(uuid.v4()).to.match(/^[0-9a-f-]{36}$/));","pm.test('ajv', () => pm.expect(new Ajv().validate({type:'number'}, 1)).to.be.true);","pm.test('csv', () => pm.expect(parse('a,b\\n1,2')).to.eql([['a','b'],['1','2']]));","pm.test('atob', () => pm.expect(atob(btoa('hi'))).to.equal('hi'));","pm.test('buffer', () => pm.expect(Buffer.from('hi').toString('base64')).to.equal('aGk='));","xml2js.parseString('<a>1</a>', (e, r) => pm.test('xml2js', () => pm.expect(r.a).to.equal('1')));"]}}],"request":{"method":"GET","url":"{{base}}/get"}},
-{"name":"Legacy","event":[{"listen":"test","script":{"exec":["tests['code'] = responseCode.code === 200;","tests['body'] = JSON.parse(responseBody).method === 'NOPE';","postman.setEnvironmentVariable('legacy', 'v');"]}}],"request":{"method":"GET","url":"{{base}}/get"}},
-{"name":"Send request","event":[{"listen":"prerequest","script":{"exec":["pm.sendRequest(pm.collectionVariables.get('origin') + '/get?inner=1', (err, res) => {","  pm.test('callback', () => { pm.expect(err).to.equal(null); pm.expect(res.json().path).to.equal('/get?inner=1'); });","});","const r = await pm.sendRequest({url: pm.collectionVariables.get('origin') + '/post', method: 'POST', header: {'X-A': '1'}, body: {mode: 'raw', raw: 'hi'}});","pm.variables.set('inner', r.json().body);"]}}],"request":{"method":"GET","url":"{{base}}/get?inner={{inner}}"}},
-{"name":"Script error","event":[{"listen":"test","script":{"exec":["pm.test('before', () => {});","undefinedThing.x();"]}}],"request":{"method":"GET","url":"{{base}}/get"}},
-{"name":"Jump","event":[{"listen":"test","script":{"exec":["pm.execution.setNextRequest('Last');"]}}],"request":{"method":"GET","url":"{{base}}/get?jump"}},
-{"name":"Never runs","request":{"method":"GET","url":"{{base}}/never"}},
-{"name":"Last","event":[{"listen":"prerequest","script":{"exec":["pm.execution.skipRequest();"]}}],"request":{"method":"GET","url":"{{base}}/skipped"}}
-],
-"event":[{"listen":"prerequest","script":{"exec":["pm.variables.set('order', 'C');"]}}],
-"variable":[{"key":"origin","value":""}]}
+{
+  "info": {
+    "_postman_id": "22222222-2222-4222-8222-222222222222",
+    "name": "Scripts",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Folder",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.variables.set('order', (pm.variables.get('order')||'') + 'F');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": "pm.test('folder test', () => pm.expect(pm.variables.get('order')).to.equal('CFR'));"
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Assertions",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "pm.variables.set('order', pm.variables.get('order') + 'R');",
+                  "pm.request.headers.add({key:'X-From-Script', value: pm.info.requestName});",
+                  "pm.environment.set('fromPre', 'yes');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status', () => pm.response.to.have.status(200));",
+                  "pm.test('fails', () => pm.expect(1).to.equal(2));",
+                  "pm.test.skip('skipped', () => {});",
+                  "pm.test('async', (done) => setTimeout(() => done(), 5));",
+                  "pm.test('schema', () => pm.response.to.have.jsonSchema({type:'object', required:['method']}));",
+                  "pm.test('header', () => pm.response.to.have.header('content-type'));",
+                  "const j = pm.response.json();",
+                  "pm.globals.set('method', j.method);",
+                  "pm.collectionVariables.set('cv', {a: 1});",
+                  "console.log('hello', {a: [1]});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base}}/get?v={{fromPre}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Libraries",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const lodash = require('lodash'), dates = require('moment'), hashes = require('crypto-js'), html = require('cheerio'), uuid = require('uuid'), xml = require('xml2js'), Ajv = require('ajv'), parse = require('csv-parse/lib/sync');",
+              "pm.test('lodash', () => pm.expect(lodash.chunk([1,2,3], 2)).to.eql([[1,2],[3]]));",
+              "pm.test('moment', () => pm.expect(dates.utc('2020-01-02').format('DD/MM/YYYY')).to.equal('02/01/2020'));",
+              "pm.test('crypto-js', () => pm.expect(hashes.HmacSHA256('a', 'k').toString()).to.have.length(64));",
+              "pm.test('cheerio', () => pm.expect(html.load('<p>x</p>')('p').text()).to.equal('x'));",
+              "pm.test('uuid', () => pm.expect(uuid.v4()).to.match(/^[0-9a-f-]{36}$/));",
+              "pm.test('ajv', () => pm.expect(new Ajv().validate({type:'number'}, 1)).to.be.true);",
+              "pm.test('csv', () => pm.expect(parse('a,b\\n1,2')).to.eql([['a','b'],['1','2']]));",
+              "pm.test('atob', () => pm.expect(atob(btoa('hi'))).to.equal('hi'));",
+              "pm.test('buffer', () => pm.expect(Buffer.from('hi').toString('base64')).to.equal('aGk='));",
+              "xml.parseString('<a>1</a>', (e, r) => pm.test('xml2js', () => pm.expect(r.a).to.equal('1')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/get"
+      }
+    },
+    {
+      "name": "Legacy",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "tests['code'] = responseCode.code === 200;",
+              "tests['body'] = JSON.parse(responseBody).method === 'NOPE';",
+              "postman.setEnvironmentVariable('legacy', 'v');"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/get"
+      }
+    },
+    {
+      "name": "Send request",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.sendRequest(pm.collectionVariables.get('origin') + '/get?inner=1', (err, res) => {",
+              "  pm.test('callback', () => { pm.expect(err).to.equal(null); pm.expect(res.json().path).to.equal('/get?inner=1'); });",
+              "});",
+              "pm.sendRequest({url: pm.collectionVariables.get('origin') + '/post', method: 'POST', header: {'X-A': '1'}, body: {mode: 'raw', raw: 'hi'}}, (err, r) => {",
+              "  pm.variables.set('inner', r.json().body);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/get?inner={{inner}}"
+      }
+    },
+    {
+      "name": "Script error",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('before', () => {});",
+              "undefinedThing.x();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/get"
+      }
+    },
+    {
+      "name": "Jump",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.execution.setNextRequest('Last');"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/get?jump"
+      }
+    },
+    {
+      "name": "Never runs",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/never"
+      }
+    },
+    {
+      "name": "Last",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.execution.skipRequest();"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/skipped"
+      }
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "exec": [
+          "pm.variables.set('order', 'C');"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "origin",
+      "value": ""
+    }
+  ]
+}

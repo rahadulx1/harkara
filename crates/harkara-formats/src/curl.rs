@@ -1,4 +1,4 @@
-//! cURL commands from bash, Windows cmd and PowerShell.
+//! cURL commands from bash, Windows cmd and Power.
 
 use harkara_model::{
     url::{encode, Set, Url},
@@ -94,7 +94,7 @@ const LONG_WITH_VALUE: &[&str] = &[
 enum Shell {
     Bash,
     Cmd,
-    PowerShell,
+    Power,
 }
 
 pub fn parse(command: &str) -> Result<Request, CurlError> {
@@ -106,7 +106,7 @@ pub fn parse_with_notes(command: &str) -> Result<Parsed, CurlError> {
     let shell = if command.contains("^\n") || command.contains("^\"") {
         Shell::Cmd
     } else if command.contains("`\n") {
-        Shell::PowerShell
+        Shell::Power
     } else {
         Shell::Bash
     };
@@ -356,7 +356,7 @@ fn form_part(spec: &str, special: bool) -> FormPart {
 fn tokenize(command: &str, shell: Shell) -> Result<Vec<String>, CurlError> {
     let text = match shell {
         Shell::Bash => command.to_owned(),
-        Shell::PowerShell => command.replace("`\n", " "),
+        Shell::Power => command.replace("`\n", " "),
         Shell::Cmd => strip_carets(command),
     };
     let mut chars = text.chars().peekable();
@@ -414,7 +414,7 @@ fn single_quoted(
 ) -> Result<(), CurlError> {
     loop {
         match chars.next().ok_or(CurlError::UnclosedQuote)? {
-            '\'' if shell == Shell::PowerShell && chars.peek() == Some(&'\'') => {
+            '\'' if shell == Shell::Power && chars.peek() == Some(&'\'') => {
                 chars.next();
                 out.push('\'');
             }
@@ -429,11 +429,7 @@ fn double_quoted(
     shell: Shell,
     out: &mut String,
 ) -> Result<(), CurlError> {
-    let escape = if shell == Shell::PowerShell {
-        '`'
-    } else {
-        '\\'
-    };
+    let escape = if shell == Shell::Power { '`' } else { '\\' };
     loop {
         match chars.next().ok_or(CurlError::UnclosedQuote)? {
             '"' if shell != Shell::Bash && chars.peek() == Some(&'"') => {

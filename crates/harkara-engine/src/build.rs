@@ -127,7 +127,15 @@ pub fn build(
             headers.push(KeyValue::new(name, value));
         }
     };
-    if let Some(t) = body_type {
+    // `postman-request` sets the type of forms itself, after the automatic headers.
+    let (early, late) = match &typed.body {
+        Some(Body {
+            mode: BodyMode::UrlEncoded(_) | BodyMode::FormData(_),
+            ..
+        }) => (None, body_type),
+        _ => (body_type, None),
+    };
+    if let Some(t) = early {
         add("Content-Type", t);
     }
     add("User-Agent", USER_AGENT.into());
@@ -136,6 +144,9 @@ pub fn build(
     add("Host", url.authority.clone());
     add("Accept-Encoding", "gzip, deflate, br".into());
     add("Connection", "keep-alive".into());
+    if let Some(t) = late {
+        add("Content-Type", t);
+    }
     if sends_length && !chunked {
         add("Content-Length", length.to_string());
     }

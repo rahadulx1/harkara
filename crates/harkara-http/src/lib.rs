@@ -317,17 +317,27 @@ impl Client {
             return Err(Error::InvalidUrl(url.href.clone()));
         }
         let mut headers = request.headers.clone();
+        // Header order follows `postman-request`, which adds each of these at a different stage.
+        if let Some(cookies) = jar.map(|j| j.header(&url.href)).filter(|c| !c.is_empty()) {
+            let find = |name: &str| {
+                headers
+                    .iter()
+                    .position(|(k, _)| k.eq_ignore_ascii_case(name))
+            };
+            if let Some(own) = find("cookie") {
+                let value = &mut headers[own].1;
+                *value = format!("{value}; {cookies}");
+            } else {
+                let redirected = find("referer").filter(|i| i + 1 == headers.len());
+                let sized_late =
+                    request.payload.is_empty() || matches!(request.payload, Payload::Segments(_));
+                let length = find("content-length").filter(|_| sized_late);
+                let at = length.or(redirected).unwrap_or(headers.len());
+                headers.insert(at, ("Cookie".into(), cookies));
+            }
+        }
         if !s.omit_host && find(&headers, "host").is_none() {
             headers.push(("Host".into(), url.authority.clone()));
-        }
-        if let Some(cookies) = jar.map(|j| j.header(&url.href)).filter(|c| !c.is_empty()) {
-            match headers
-                .iter_mut()
-                .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
-            {
-                Some((_, v)) => *v = format!("{v}; {cookies}"),
-                None => headers.push(("Cookie".into(), cookies)),
-            }
         }
         for (k, v) in &headers {
             let bad_name = k.is_empty() || k.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b':');
@@ -388,12 +398,9 @@ fn redirect(request: &mut Request, location: &str, status: u16, s: &Settings) {
         resolve_relative(&previous.href, location)
     };
     request.url = Url::parse(&target).to_wire(s.raw_url);
-    let mut remove = vec![];
-    if previous.host != request.url.host {
-        remove.push("host");
-        if !s.keep_auth_on_redirect {
-            remove.push("authorization");
-        }
+    let mut remove = vec!["host"];
+    if previous.host != request.url.host && !s.keep_auth_on_redirect {
+        remove.push("authorization");
     }
     if !s.follow_original_method && !matches!(status, 307 | 308) {
         if request.method != "HEAD" {
