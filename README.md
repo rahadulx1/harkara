@@ -29,7 +29,12 @@ harkara connect wss://example.com/socket
 harkara connect mqtt://localhost --subscribe 'sensors/#'
 harkara grpc grpc://localhost:50051
 harkara docs collection.json --help
+harkara convert collection.json postman/collections/shop
 ```
+
+Every command that takes a collection also takes a folder in Postman's v3 format. In the window, "Save to a folder" in
+the menu of a collection, or "Open a folder" in the import dialog, keeps a collection in step with such a folder, for
+example in a Git repository. This is experimental.
 
 `run` follows Newman: the same exit codes and mostly the same options. Collections may be Postman v2.0 or v2.1,
 OpenAPI, Insomnia, HAR or WSDL files. `docs/examples/github-actions.yml` shows a CI setup.

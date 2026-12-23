@@ -2,7 +2,7 @@ use crate::{found, new_id, Named, Result, Store, StoreError};
 use harkara_model::{url::Url, Collection, Fields, Folder, Node, RequestItem};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -28,6 +28,16 @@ pub struct SearchHit {
     pub kind: Kind,
     pub name: String,
     pub method: String,
+}
+
+/// How an item should look after [`Store::replace_items`].
+#[derive(Debug, Clone, Default)]
+pub struct Wanted {
+    /// An item that exists already, or `None` for a new one.
+    pub id: Option<String>,
+    /// `None` keeps the content as it is. New items need one.
+    pub content: Option<Value>,
+    pub items: Vec<Wanted>,
 }
 
 /// Where to put an item.
@@ -213,20 +223,7 @@ impl Store {
 
     pub fn set_item(&mut self, id: &str, content: &Value) -> Result<()> {
         let tx = self.db.transaction()?;
-        let sql = "SELECT rowid, is_folder FROM items WHERE id = ?1";
-        let row: Option<(i64, bool)> = tx
-            .query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
-        let (rowid, is_folder) = row.ok_or(StoreError::NotFound)?;
-        let mut content = content.clone();
-        if let Some(fields) = content.as_object_mut().filter(|_| is_folder) {
-            // Children live in their own rows.
-            fields.insert("item".into(), Value::Null);
-        }
-        let (name, method) = summary(&content, is_folder);
-        let sql = "UPDATE items SET name = ?2, method = ?3, content = ?4 WHERE rowid = ?1";
-        tx.execute(sql, params![rowid, name, method, content.to_string()])?;
-        index(&tx, rowid, &name, &content)?;
+        store_content(&tx, id, content)?;
         Ok(tx.commit()?)
     }
 
@@ -296,6 +293,54 @@ impl Store {
         self.add_item(Place::After(id), &content)
     }
 
+    /// Makes the items of a collection exactly these. The ones that are not named are deleted.
+    pub fn replace_items(&mut self, collection: &str, items: &[Wanted]) -> Result<()> {
+        fn place(
+            db: &Connection,
+            collection: &str,
+            parent: Option<&str>,
+            items: &[Wanted],
+            kept: &mut HashSet<String>,
+        ) -> Result<()> {
+            for (i, item) in items.iter().enumerate() {
+                let key = (i + 1) as f64;
+                let id = match &item.id {
+                    Some(id) => {
+                        let sql = "UPDATE items SET parent_id = ?3, sort_key = ?4
+                                   WHERE id = ?1 AND collection_id = ?2";
+                        found(
+                            db.prepare_cached(sql)?
+                                .execute(params![id, collection, parent, key])?,
+                        )?;
+                        if let Some(content) = &item.content {
+                            store_content(db, id, content)?;
+                        }
+                        id.clone()
+                    }
+                    None => {
+                        let content = item.content.clone().ok_or(StoreError::NotFound)?;
+                        insert(db, collection, parent, key, &Node::from_value(content))?
+                    }
+                };
+                place(db, collection, Some(&id), &item.items, kept)?;
+                kept.insert(id);
+            }
+            Ok(())
+        }
+        let tx = self.db.transaction()?;
+        let mut kept = HashSet::new();
+        place(&tx, collection, None, items, &mut kept)?;
+        let all: Vec<String> = tx
+            .prepare_cached("SELECT id FROM items WHERE collection_id = ?1")?
+            .query_map([collection], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in all.iter().filter(|id| !kept.contains(*id)) {
+            tx.prepare_cached("DELETE FROM items WHERE id = ?1")?
+                .execute([id])?;
+        }
+        Ok(tx.commit()?)
+    }
+
     pub fn delete_item(&mut self, id: &str) -> Result<()> {
         found(self.db.execute("DELETE FROM items WHERE id = ?1", [id])?)
     }
@@ -337,6 +382,23 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+fn store_content(db: &Connection, id: &str, content: &Value) -> Result<()> {
+    let sql = "SELECT rowid, is_folder FROM items WHERE id = ?1";
+    let row: Option<(i64, bool)> = db
+        .query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let (rowid, is_folder) = row.ok_or(StoreError::NotFound)?;
+    let mut content = content.clone();
+    if let Some(fields) = content.as_object_mut().filter(|_| is_folder) {
+        // Children live in their own rows.
+        fields.insert("item".into(), Value::Null);
+    }
+    let (name, method) = summary(&content, is_folder);
+    let sql = "UPDATE items SET name = ?2, method = ?3, content = ?4 WHERE rowid = ?1";
+    db.execute(sql, params![rowid, name, method, content.to_string()])?;
+    index(db, rowid, &name, &content)
 }
 
 fn json(fields: &Fields) -> Result<String> {

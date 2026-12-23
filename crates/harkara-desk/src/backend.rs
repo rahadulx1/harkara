@@ -2,10 +2,11 @@
 
 use crate::connection::{self, ChannelCommand, ChannelData, ChannelEvent, MethodInfo, Setup};
 use crate::document::{pretty_json, Document};
+use crate::folders::{self, Link, Side};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
 use harkara_engine::{items, oauth2, run, send_item, Item, RunEvent, RunOptions, Sandbox, Session};
-use harkara_formats::{encode_component, export_v21, import, is_disabled, parse_data, Report};
+use harkara_formats::{encode_component, export_v21, import, is_disabled, parse_data, v3, Report};
 use harkara_http::{Client, ClientCert, CookieJar, Response};
 use harkara_model::{Auth, Collection, Fields, Node};
 use harkara_protocols::Channel;
@@ -13,11 +14,16 @@ use harkara_store::{
     empty_environment, HistoryEntry, KeySource, Place, SearchHit, Store, TreeRow, Vault,
 };
 use harkara_vars::{Scope, ScopeKind, Variables};
+use notify::Watcher;
 use serde_json::{json, Value};
 use std::{
+    cell::Cell,
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{mpsc, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     thread::JoinHandle,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -31,6 +37,8 @@ const IDLE_SESSIONS: usize = 4;
 const HISTORY_SHOWN: usize = 500;
 /// How long a login page may stay open.
 const LOGIN_LIMIT: Duration = Duration::from_secs(600);
+/// How long to wait for more changes in a folder.
+const FOLDER_PAUSE: Duration = Duration::from_millis(250);
 const SEARCH_RESULTS: usize = 100;
 
 /// Text that must not appear in debug output.
@@ -80,6 +88,20 @@ impl Secrets {
 pub enum Command {
     /// Text of a file in any supported format.
     Import(String),
+    /// Opens the collections of a folder of YAML files and keeps both in step.
+    OpenFolder(PathBuf),
+    /// Writes a collection to a new folder and keeps both in step.
+    SaveToFolder {
+        collection: String,
+        path: PathBuf,
+    },
+    /// Stops keeping them in step. The files and the collection stay.
+    CloseFolder(String),
+    /// Answers [`Event::Conflict`].
+    SettleConflict {
+        collection: String,
+        side: Side,
+    },
     Export {
         collection: String,
         path: PathBuf,
@@ -229,6 +251,11 @@ pub enum Event {
         name: String,
         report: Report,
     },
+    /// A collection was written to a folder. The report names what did not fit.
+    Written {
+        name: String,
+        report: Report,
+    },
     Opened {
         item_id: String,
         item: Value,
@@ -264,6 +291,17 @@ pub enum Event {
     Saved {
         item_id: String,
         item: Value,
+    },
+    /// The folder of a collection brought a new version of an item.
+    Changed {
+        item_id: String,
+        item: Value,
+    },
+    /// These files changed here and in the folder. Nothing happens to them until the user decides.
+    Conflict {
+        collection: String,
+        name: String,
+        files: Vec<String>,
     },
     /// A request wants to send files that the user has not approved for this owner.
     AskFiles {
@@ -329,6 +367,8 @@ pub struct CollectionTree {
     pub id: String,
     pub name: String,
     pub rows: Arc<[TreeRow]>,
+    /// Where the collection lives as files, if it does.
+    pub folder: Option<PathBuf>,
 }
 
 /// What the user chose for a run.
@@ -382,7 +422,18 @@ enum Message {
     User(Box<Command>),
     Done(Box<Finished>),
     Token(Box<Login>),
+    /// Something happened in the folder of a collection.
+    Folder(String),
     Quit,
+}
+
+/// A collection with a folder.
+struct OpenFolder {
+    link: Link,
+    /// Watches until it is dropped.
+    _watcher: Option<notify::RecommendedWatcher>,
+    /// The last thing the user was told, so that nothing is said twice.
+    told: Option<String>,
 }
 
 struct Finished {
@@ -464,6 +515,9 @@ impl Drop for Backend {
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 struct Worker {
+    folders: HashMap<String, OpenFolder>,
+    /// Set when a collection may have changed, so that its folder is brought up to date.
+    touched: Cell<bool>,
     store: Store,
     workspace: String,
     events: UnboundedSender<Event>,
@@ -507,7 +561,9 @@ impl Worker {
             .unwrap_or_default();
         let tokens = store.setting("tokens")?.unwrap_or_default();
         let app = store.setting("app")?.unwrap_or_else(|| json!({}));
-        let worker = Self {
+        let mut worker = Self {
+            folders: HashMap::new(),
+            touched: Cell::new(false),
             settings: engine_settings(&app),
             runtime: tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -527,6 +583,12 @@ impl Worker {
             messages,
             events,
         };
+        for c in worker.store.collections(&worker.workspace)? {
+            let link = worker.store.setting(&folder_key(&c.id))?;
+            if let Some(link) = link.as_ref().and_then(Link::from_value) {
+                worker.watch(c.id, link);
+            }
+        }
         worker.emit(Event::Ready(Ready {
             collections: worker.trees()?,
             environments: worker.store.environments(&worker.workspace)?,
@@ -535,6 +597,7 @@ impl Worker {
             settings: app,
             secrets: worker.store.secret_names()?,
         }));
+        worker.sync_folders();
         Ok(worker)
     }
 
@@ -555,10 +618,17 @@ impl Worker {
                 Message::User(command) => self.command(*command),
                 Message::Done(finished) => self.finish(*finished),
                 Message::Token(login) => self.finish_token(*login),
+                Message::Folder(id) => {
+                    self.sync_folder(&id, None);
+                    Ok(())
+                }
                 Message::Quit => break,
             };
             if let Err(e) = result {
                 self.notice(true, e.to_string());
+            }
+            if self.touched.take() {
+                self.sync_folders();
             }
         }
         self.runtime.shutdown_background();
@@ -569,6 +639,7 @@ impl Worker {
         let tree = |c: harkara_store::Named| {
             Ok(CollectionTree {
                 rows: self.store.tree(&c.id)?.into(),
+                folder: self.folders.get(&c.id).map(|f| f.link.path.clone()),
                 id: c.id,
                 name: c.name,
             })
@@ -577,8 +648,162 @@ impl Worker {
     }
 
     fn show_collections(&self) -> Result<(), Failure> {
+        self.touched.set(true);
         self.emit(Event::Collections(self.trees()?));
         Ok(())
+    }
+
+    fn watch(&mut self, id: String, link: Link) {
+        let handle = self.runtime.handle().clone();
+        let (messages, collection) = (self.messages.clone(), id.clone());
+        let waiting = Arc::new(AtomicBool::new(false));
+        let heard = move |event: notify::Result<notify::Event>| {
+            if event.is_ok_and(|e| e.kind.is_access()) || waiting.swap(true, Ordering::Relaxed) {
+                return;
+            }
+            // Several files usually change together.
+            let (messages, collection) = (messages.clone(), collection.clone());
+            let waiting = waiting.clone();
+            handle.spawn(async move {
+                tokio::time::sleep(FOLDER_PAUSE).await;
+                waiting.store(false, Ordering::Relaxed);
+                let _ = messages.send(Message::Folder(collection));
+            });
+        };
+        let watcher = notify::recommended_watcher(heard).and_then(|mut w| {
+            w.watch(&link.path, notify::RecursiveMode::Recursive)?;
+            Ok(w)
+        });
+        let folder = OpenFolder {
+            link,
+            _watcher: watcher.ok(),
+            told: None,
+        };
+        self.folders.insert(id, folder);
+    }
+
+    fn sync_folders(&mut self) {
+        let mut ids: Vec<_> = self.folders.keys().cloned().collect();
+        ids.sort();
+        for id in ids {
+            self.sync_folder(&id, None);
+        }
+    }
+
+    fn sync_folder(&mut self, id: &str, decision: Option<Side>) {
+        let Some(mut folder) = self.folders.remove(id) else {
+            return;
+        };
+        if folders::is_busy(&folder.link.path) {
+            let (messages, id) = (self.messages.clone(), id.to_owned());
+            self.runtime.spawn(async move {
+                tokio::time::sleep(FOLDER_PAUSE).await;
+                let _ = messages.send(Message::Folder(id));
+            });
+        } else {
+            match self.exchange(id, &mut folder, decision) {
+                Ok(()) => {}
+                // The collection is gone. Its files stay.
+                Err(_) if self.store.collection_fields(id).is_err() => {
+                    let _ = self.store.set_setting(&folder_key(id), &Value::Null);
+                    return;
+                }
+                Err(e) => {
+                    let text = e.to_string();
+                    if folder.told.as_ref() != Some(&text) {
+                        self.notice(true, text.clone());
+                        folder.told = Some(text);
+                    }
+                }
+            }
+        }
+        self.folders.insert(id.to_owned(), folder);
+    }
+
+    fn exchange(
+        &mut self,
+        id: &str,
+        folder: &mut OpenFolder,
+        decision: Option<Side>,
+    ) -> Result<(), Failure> {
+        let before = folder.link.clone();
+        let done = folder.link.sync(&mut self.store, id, decision)?;
+        if folder.link != before {
+            self.store
+                .set_setting(&folder_key(id), &folder.link.to_value())?;
+        }
+        for item_id in done.changed {
+            let item = self.store.item(&item_id)?;
+            self.emit(Event::Changed { item_id, item });
+        }
+        if done.fields_changed {
+            let fields = self.store.collection_fields(id)?;
+            let rows = variable_rows(&fields["variable"], self.store.collection_local(id)?);
+            self.emit(Event::RowsChanged {
+                owner: id.into(),
+                rows,
+            });
+        }
+        let name = self.store.collection_fields(id)?["info"]["name"].clone();
+        let name = name.as_str().unwrap_or_default().to_owned();
+        let told = match done.conflicts.is_empty() {
+            true => None,
+            false => Some(done.conflicts.join("\n")),
+        };
+        if told.is_some() && told != folder.told {
+            self.emit(Event::Conflict {
+                collection: id.into(),
+                name,
+                files: done.conflicts,
+            });
+        }
+        folder.told = told;
+        if done.reloaded || done.written > 0 {
+            // The folder may bring back what `trees` leaves out while it is being synced.
+            let mut trees = self.trees()?;
+            if let Some(tree) = trees.iter_mut().find(|t| t.id == id) {
+                tree.folder = Some(folder.link.path.clone());
+            }
+            self.emit(Event::Collections(trees));
+        }
+        Ok(())
+    }
+
+    fn open_folder(&mut self, path: &Path) -> Result<(), Failure> {
+        let found = folders::find_collections(path);
+        if found.is_empty() {
+            return Err(format!("{} holds no collection in the v3 format", path.display()).into());
+        }
+        for path in found {
+            if self.folders.values().any(|f| f.link.path == path) {
+                self.notice(false, format!("{} is open already", path.display()));
+                continue;
+            }
+            let (id, link, report) = Link::open(&mut self.store, &self.workspace, &path)?;
+            self.store.set_setting(&folder_key(&id), &link.to_value())?;
+            self.watch(id.clone(), link);
+            let name = self.store.collection_fields(&id)?["info"]["name"].clone();
+            self.emit(Event::Imported {
+                name: name.as_str().unwrap_or_default().into(),
+                report,
+            });
+        }
+        let environments = std::fs::read_dir(path.join("postman/environments"));
+        let mut files: Vec<_> = environments.into_iter().flatten().flatten().collect();
+        files.sort_by_key(std::fs::DirEntry::file_name);
+        for file in files {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let Some(stem) = name.strip_suffix(".environment.yaml") else {
+                continue;
+            };
+            let text = std::fs::read_to_string(file.path()).map_err(Failure::from);
+            match text.and_then(|t| Ok(v3::read_environment(stem, &t)?)) {
+                Ok(e) => _ = self.store.add_environment(&self.workspace, &e)?,
+                Err(e) => self.notice(true, e.to_string()),
+            }
+        }
+        self.show_environments()?;
+        self.show_collections()
     }
 
     fn show_environments(&self) -> Result<(), Failure> {
@@ -592,6 +817,27 @@ impl Worker {
             Command::Import(text) => {
                 self.import(&text)
                     .map_err(|e| format!("could not import: {e}"))?;
+            }
+            Command::OpenFolder(path) => self.open_folder(&path)?,
+            Command::SaveToFolder { collection, path } => {
+                let (link, report) = Link::create(&mut self.store, &collection, &path)?;
+                self.store
+                    .set_setting(&folder_key(&collection), &link.to_value())?;
+                self.watch(collection.clone(), link);
+                let name = self.store.collection_fields(&collection)?["info"]["name"].clone();
+                self.emit(Event::Written {
+                    name: name.as_str().unwrap_or_default().into(),
+                    report,
+                });
+                self.show_collections()?;
+            }
+            Command::CloseFolder(id) => {
+                self.folders.remove(&id);
+                self.store.set_setting(&folder_key(&id), &Value::Null)?;
+                self.show_collections()?;
+            }
+            Command::SettleConflict { collection, side } => {
+                self.sync_folder(&collection, Some(side));
             }
             Command::Export { collection, path } => {
                 let value = export_v21(&self.store.collection(&collection)?);
@@ -1015,6 +1261,7 @@ impl Worker {
             };
         }
         if let Some(id) = folder {
+            self.touched.set(true);
             return Ok(self.store.set_item(id, &fields.into())?);
         }
         let old = fields.get("variable").cloned().unwrap_or_default();
@@ -1027,6 +1274,7 @@ impl Worker {
         }
         self.store.set_collection_fields(collection, &fields)?;
         self.store.set_collection_local(collection, &local)?;
+        self.touched.set(true);
         Ok(())
     }
 
@@ -1827,6 +2075,10 @@ fn variable_rows(list: &Value, mut local: Fields) -> Vec<EnvironmentRow> {
         enabled: true,
     }));
     rows
+}
+
+fn folder_key(collection: &str) -> String {
+    format!("folder:{collection}")
 }
 
 fn engine_settings(app: &Value) -> harkara_engine::Settings {

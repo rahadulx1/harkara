@@ -368,6 +368,8 @@ pub struct RequestTab {
     choice: Option<Choice>,
     pub response: Entity<ResponsePane>,
     changed: bool,
+    /// The saved request changed in its folder after these edits began.
+    pub outdated: bool,
     _changes: Vec<Subscription>,
 }
 
@@ -421,6 +423,7 @@ impl RequestTab {
             choice: None,
             response: cx.new(|cx| ResponsePane::new(window, cx)),
             changed: draft.is_changed() || item_id.is_none(),
+            outdated: false,
             variables,
             item_id,
             draft,
@@ -596,6 +599,24 @@ impl RequestTab {
         self.item_id = Some(item_id);
         self.draft.mark_saved();
         self.changed = false;
+        self.outdated = false;
+        cx.notify();
+    }
+
+    /// The saved request has a new version. Edits are kept.
+    pub fn refresh(
+        &mut self,
+        item: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.changed {
+            self.outdated = true;
+            return;
+        }
+        self.draft = Draft::from_item(item);
+        self.fill(window, cx);
+        cx.emit(RequestEvent::Changed);
         cx.notify();
     }
 

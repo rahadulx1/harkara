@@ -451,3 +451,35 @@ async fn capture_writes_a_collection_when_it_is_stopped() {
     assert_eq!(saved["item"].as_array().unwrap().len(), 1);
     assert_eq!(saved["item"][0]["name"], "GET /a");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_are_converted_and_run() {
+    let f = Fixture::new().await;
+    let test = json!([{"listen": "test", "script": {"exec": ["pm.test('v', () => pm.expect(pm.environment.get('e')).to.eql('1'))"]}}]);
+    f.collection(json!([{"name": "One", "event": test, "request": "http://{{host}}/one"}]));
+    let (code, _, err) = f.harkara(&["convert", "c.json", "folder"]).await;
+    assert_eq!(code, 0, "{err}");
+    assert!(f.path("folder/One.request.yaml").exists());
+    f.write(
+        "dev.environment.yaml",
+        "name: Dev\nvalues: [{key: e, value: '1'}]\n",
+    );
+    let (code, out, err) = f
+        .harkara(&["run", "folder", "-e", "dev.environment.yaml"])
+        .await;
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(f.log.lock().unwrap()[0].path, "/one");
+
+    let (code, _, err) = f.harkara(&["convert", "folder", "back.json"]).await;
+    assert_eq!(code, 0, "{err}");
+    let back: Value =
+        serde_json::from_str(&std::fs::read_to_string(f.path("back.json")).unwrap()).unwrap();
+    assert_eq!(
+        (&back["info"]["name"], &back["item"][0]["name"]),
+        (&json!("My API"), &json!("One"))
+    );
+    // Nothing is overwritten.
+    for (from, to) in [("c.json", "folder"), ("folder", "back.json")] {
+        assert_eq!(f.harkara(&["convert", from, to]).await.0, 1);
+    }
+}

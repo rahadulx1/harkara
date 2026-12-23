@@ -44,6 +44,17 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - `http://unix:SOCKET:PATH` works in every request, as in Newman, and sends `Host: localhost` like curl. Newman sends the socket path there, which some servers refuse. Windows has no support for it.
 - A socket such as Docker's can control the whole computer. In the window, each collection therefore needs the user's approval for each socket, as for files. Scripts and logins only reach approved ones. No server can redirect a request to another socket.
 
+## Folders in the v3 format
+
+- Postman does not document the format completely. Harkara follows what `postman collection migrate` 1.104.0 writes, and `postman collection lint` finds nothing in the test collections that Harkara writes. The files in `tests/golden/v3` come from that program. CI does not run it.
+- The format cannot hold values of secrets, disabled scripts and bodies, descriptions of variables, variables of folders, settings of collections, and response times of examples. Harkara names them when it writes. They stay on this computer.
+- Postman's program turns disabled scripts on while it converts. Harkara leaves them out.
+- GraphQL requests become HTTP requests with a GraphQL body. gRPC, WebSocket and other kinds are not shown, and their files are never touched.
+- The database stays the working copy. Both sides are compared file by file with the state after the last sync. Files that changed on both sides wait for a decision. Only files whose request changed are written, but such a file loses its comments.
+- Nothing is synced while Git holds its lock, when the folder is missing or empty, or while a file is not valid YAML.
+- Environments of a repository are imported once and not kept in step. Links inside a folder are ignored.
+- An open tab of a collection or folder does not notice when its auth or scripts change on disk.
+
 ## Connection tabs
 
 - WebSocket, Socket.IO, MQTT and gRPC open in tabs of their own. They are kept with the open tabs, not in collections, because the v2.1 format has no place for them. An MQTT password typed there is stored as plain text in the local database.
@@ -111,6 +122,6 @@ times have not been measured.
 
 - Phase 6: capture proxy. Mock server, load tests and documentation have no window.
 - Phase 7: WebSocket, Socket.IO, HTTP/3, GraphQL explorer.
-- Phase 8: v3 YAML, git workspaces, `pm.require`.
+- Phase 8: `pm.require`.
 - Release: installers, signing, updates, crash reports, benchmarks in CI.
 - Window: drag and drop, multiple selection, cookie manager, side-by-side layout.

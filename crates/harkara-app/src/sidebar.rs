@@ -10,6 +10,7 @@ use gpui_kit::{
     base::TestSupportExt,
     component::{
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
+        tooltip::Tooltip,
         ActiveTheme, Icon, Sizable,
     },
     div,
@@ -85,11 +86,21 @@ impl Harkara {
             SideRow::Collection(c) => {
                 let tree = &self.collections[c];
                 let (id, name) = (tree.id.clone(), tree.name.clone());
+                let folder = tree.folder.clone();
+                let place = folder
+                    .as_ref()
+                    .map(|f| SharedString::from(f.display().to_string()));
                 let toggled = id.clone();
                 row(("side", index), format!("Collection {name}"), 0, cx)
                     .test_support()
                     .child(arrow(!self.closed.contains(&id)))
                     .child(div().truncate().child(name.clone()))
+                    .children(place.map(|place| {
+                        div()
+                            .id(("side-folder", index))
+                            .child(Icon::new(IconName::Folder).xsmall().text_color(muted))
+                            .tooltip(move |window, cx| Tooltip::new(place.clone()).build(window, cx))
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggled, true, cx)))
                     .context_menu(move |menu, _, _| {
                         let (i, n) = (id.clone(), name.clone());
@@ -123,9 +134,22 @@ impl Harkara {
                             });
                         });
                         let (i, n) = (id.clone(), name.clone());
+                        let menu = match folder.is_some() {
+                            true => entry(menu, &app, "Disconnect the folder", move |a, _, _| {
+                                a.send(Command::CloseFolder(i.clone()));
+                            }),
+                            false => entry(menu, &app, "Save to a folder", move |a, window, cx| {
+                                let id = i.clone();
+                                a.ask_path(&n, window, cx, move |a, path| {
+                                    a.send(Command::SaveToFolder { collection: id.clone(), path });
+                                });
+                            }),
+                        };
+                        let (i, n) = (id.clone(), name.clone());
+                        let files = if folder.is_some() { " The files in its folder stay." } else { "" };
                         entry(menu, &app, "Delete", move |a, window, cx| {
                             let id = i.clone();
-                            a.confirm(format!("Delete the collection “{n}” and everything in it?"), "Delete", window, cx, move |a, _, _| {
+                            a.confirm(format!("Delete the collection “{n}” and everything in it?{files}"), "Delete", window, cx, move |a, _, _| {
                                 a.send(Command::DeleteCollection(id.clone()));
                             });
                         })

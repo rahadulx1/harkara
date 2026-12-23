@@ -65,7 +65,7 @@ pub fn read_folder(root: &Path) -> io::Result<Files> {
             let path = format!("{prefix}{name}");
             if kind.is_dir() && depth < MAX_DEPTH && name != ".git" && name != "node_modules" {
                 walk(&entry.path(), &format!("{path}/"), depth + 1, out)?;
-            } else if kind.is_file() && name.ends_with(".yaml") {
+            } else if kind.is_file() && is_part(&path) {
                 if entry.metadata()?.len() > MAX_FILE {
                     return Err(io::Error::other(format!("{path} is too large")));
                 }
@@ -80,6 +80,17 @@ pub fn read_folder(root: &Path) -> io::Result<Files> {
     let mut out = Files::new();
     walk(root, "", 0, &mut out)?;
     Ok(out)
+}
+
+/// Whether a file belongs to a collection. Others may lie next to them.
+fn is_part(path: &str) -> bool {
+    path.ends_with(REQUEST) || path.ends_with(EXAMPLE) || path.ends_with(DEFINITION)
+}
+
+/// Whether a folder holds a collection itself, not only somewhere below.
+pub fn is_collection(files: &Files) -> bool {
+    let direct = |p: &String| p == DEFINITION || (p.ends_with(REQUEST) && !p.contains('/'));
+    files.keys().any(direct)
 }
 
 /// Writes one file, or removes it together with folders that are empty afterwards.
@@ -125,17 +136,21 @@ pub fn write_file(root: &Path, path: &str, text: Option<&str>) -> io::Result<()>
 
 // ---- Writing
 
-struct Writer {
-    files: Files,
-    report: Report,
+/// What [`write`] makes of a collection.
+#[derive(Debug, Default)]
+pub struct Written {
+    pub files: Files,
+    pub report: Report,
+    /// The file of each request and the folder of each folder, which ends with `/`. Every folder
+    /// comes before its contents.
+    pub paths: Vec<String>,
 }
 
+type Writer = Written;
+
 /// Turns v2.1 JSON into files. The report names everything that the format cannot hold.
-pub fn write(collection: &Value) -> (Files, Report) {
-    let mut w = Writer {
-        files: Files::new(),
-        report: Report::default(),
-    };
+pub fn write(collection: &Value) -> Written {
+    let mut w = Writer::default();
     let info = &collection["info"];
     let name = text(&info["name"]);
     let mut head = Map::new();
@@ -146,7 +161,7 @@ pub fn write(collection: &Value) -> (Files, Report) {
     head.insert("name".into(), name.clone().into());
     w.definition(collection, &info["description"], head, &name, "");
     w.items(&collection["item"], &name, "");
-    (w.files, w.report)
+    w
 }
 
 impl Writer {
@@ -299,10 +314,12 @@ impl Writer {
                 self.report.folders += 1;
                 out.insert("order".into(), order.clone());
                 let inner = format!("{prefix}{stem}/");
+                self.paths.push(inner.clone());
                 self.definition(item, &item["description"], out, &path, &inner);
                 self.items(&item["item"], &path, &inner);
             } else {
                 self.report.requests += 1;
+                self.paths.push(format!("{prefix}{stem}{REQUEST}"));
                 self.request(item, out, order, &path, prefix, &stem);
             }
         }
@@ -642,11 +659,7 @@ fn write_auth(auth: &Value) -> Option<Value> {
 pub fn read(folder_name: &str, files: &Files) -> Result<(Value, Report), FileError> {
     let mut parsed = BTreeMap::new();
     for (path, text) in files {
-        let relevant = path.ends_with(REQUEST)
-            || path.ends_with(EXAMPLE)
-            || path == DEFINITION
-            || path.ends_with(&format!("/{DEFINITION}"));
-        if !relevant {
+        if !is_part(path) {
             continue;
         }
         let failed = |message: String| FileError {
@@ -706,6 +719,33 @@ pub fn read(folder_name: &str, files: &Files) -> Result<(Value, Report), FileErr
         out.insert("_v3".into(), json!({"fields": fields}));
     }
     Ok((out.into(), r.report))
+}
+
+/// Reads a file of `postman/environments` as Postman's JSON. Secrets never have a value there.
+pub fn read_environment(file_name: &str, text: &str) -> Result<Value, FileError> {
+    let failed = |message: String| FileError {
+        path: file_name.into(),
+        message,
+    };
+    let v = crate::yaml(text).map_err(|e| failed(e.to_string()))?;
+    let Some(values) = v["values"].as_array() else {
+        return Err(failed("it is not an environment".into()));
+    };
+    let value = |v: &Value| {
+        let secret = v["secret"] == true;
+        let mut out = json!({
+            "key": self::text(&v["key"]),
+            "value": if secret { String::new() } else { self::text(&v["value"]) },
+            "enabled": v["disabled"] != true,
+            "type": if secret { "secret" } else { "default" },
+        });
+        if !v["description"].is_null() {
+            out["description"] = v["description"].clone();
+        }
+        out
+    };
+    let values: Vec<_> = values.iter().map(value).collect();
+    Ok(json!({"name": name(&v, file_name), "values": values}))
 }
 
 struct Reader<'a> {

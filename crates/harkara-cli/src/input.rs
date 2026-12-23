@@ -1,6 +1,6 @@
 //! Reading collections, environments and data files.
 
-use harkara_formats::{import, parse_data, Environment};
+use harkara_formats::{import, parse_data, v3, Environment, Report};
 use harkara_http::ClientCert;
 use harkara_model::Collection;
 use harkara_vars::Scope;
@@ -34,7 +34,11 @@ pub fn certificates(path: &Path) -> Result<Vec<ClientCert>, String> {
     Ok(found)
 }
 
+/// Reads a collection file, or a folder in Postman's v3 format.
 pub fn collection(path: &Path) -> Result<Collection, String> {
+    if path.is_dir() {
+        return folder(path).map_err(|e| format!("could not load {}: {e}", path.display()));
+    }
     let mut found =
         import(&read(path)?).map_err(|e| format!("could not load {}: {e}", path.display()))?;
     if found.collections.len() != 1 {
@@ -45,18 +49,46 @@ pub fn collection(path: &Path) -> Result<Collection, String> {
         ));
     }
     let (collection, report) = found.collections.remove(0);
-    for w in report.warnings {
+    warn(&report);
+    Ok(collection)
+}
+
+fn folder(path: &Path) -> Result<Collection, String> {
+    let files = v3::read_folder(path).map_err(|e| e.to_string())?;
+    if !v3::is_collection(&files) {
+        return Err("the folder holds no collection".into());
+    }
+    // `.` has no name of its own.
+    let full = path.canonicalize().map_err(|e| e.to_string())?;
+    let name = full.file_name().unwrap_or_default().to_string_lossy();
+    let (value, report) = v3::read(&name, &files).map_err(|e| e.to_string())?;
+    warn(&report);
+    Collection::from_value(value).ok_or_else(|| "the collection is damaged".into())
+}
+
+pub fn warn(report: &Report) {
+    for w in &report.warnings {
         eprintln!("warning: {}: {}", w.path, w.message);
     }
-    Ok(collection)
+}
+
+fn environment(path: &Path) -> Result<Environment, String> {
+    let text = read(path)?;
+    let bad = |e: String| format!("could not load {}: {e}", path.display());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let json = match name.strip_suffix(".environment.yaml") {
+        Some(stem) => v3::read_environment(stem, &text)
+            .map_err(|e| bad(e.to_string()))?
+            .to_string(),
+        None => text,
+    };
+    Environment::from_json(&json).map_err(|e| bad(e.to_string()))
 }
 
 /// Loads a variables file and applies `key=value` overrides.
 pub fn scope(path: Option<&Path>, overrides: &[(String, String)]) -> Result<Scope, String> {
     let mut scope = match path {
-        Some(p) => Environment::from_json(&read(p)?)
-            .map_err(|e| format!("could not load {}: {e}", p.display()))?
-            .scope(),
+        Some(p) => environment(p)?.scope(),
         None => Scope::default(),
     };
     for (k, v) in overrides {

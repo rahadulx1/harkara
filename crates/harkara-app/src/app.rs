@@ -226,6 +226,11 @@ impl Harkara {
         self.send(Command::Import(text));
     }
 
+    /// Opens a folder with collections and keeps both in step.
+    pub fn open_folder(&mut self, path: std::path::PathBuf) {
+        self.send(Command::OpenFolder(path));
+    }
+
     fn event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Ready(ready) => self.start(ready, window, cx),
@@ -245,6 +250,30 @@ impl Harkara {
                 }
                 self.changed(cx);
             }
+            Event::Changed { item_id, item } => {
+                for tab in &self.tabs {
+                    if let Content::Request(request) = &tab.content {
+                        if request.read(cx).item_id.as_ref() == Some(&item_id) {
+                            request.update(cx, |t, cx| t.refresh(&item, window, cx));
+                        }
+                    }
+                }
+                self.changed(cx);
+            }
+            Event::Conflict {
+                collection,
+                name,
+                files,
+            } => self.ask_side(collection, name, files, window, cx),
+            Event::Written { name, report } => {
+                if report.warnings.is_empty() {
+                    window.push_notification(format!("{name} is saved in the folder"), cx);
+                } else {
+                    let text = "The collection is saved in the folder and stays in step with it. \
+                        The files cannot hold these parts, so they are only on this computer:";
+                    self.show_report(name, text.into(), report, window, cx);
+                }
+            }
             Event::RowsChanged { owner, rows } => self.refresh_rows(&owner, rows, window, cx),
             Event::Environments(e) => {
                 self.environments = e;
@@ -262,7 +291,11 @@ impl Harkara {
                     };
                     window.push_notification(text, cx);
                 } else {
-                    self.show_report(name, report, window, cx);
+                    let text = format!(
+                        "{} requests and {} folders were imported. These parts are kept, but do not work yet:",
+                        report.requests, report.folders
+                    );
+                    self.show_report(format!("Imported {name}"), text, report, window, cx);
                 }
             }
             Event::Opened { item_id, item } => {
@@ -926,6 +959,17 @@ impl Harkara {
         match item_id {
             Some(item_id) => {
                 let item = request.read(cx).draft.to_item();
+                if request.read(cx).outdated {
+                    let name = request.read(cx).title();
+                    let question =
+                        format!("“{name}” also changed in its folder. Replace that version?");
+                    let done = move |a: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+                        let (item_id, item) = (item_id.clone(), item.clone());
+                        a.send(Command::Save { item_id, item });
+                    };
+                    self.confirm(question, "Replace", window, cx, done);
+                    return;
+                }
                 self.send(Command::Save { item_id, item });
             }
             None => self.ask_where_to_save(id, request, window, cx),

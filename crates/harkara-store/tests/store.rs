@@ -1,5 +1,5 @@
 use harkara_formats::import_collection;
-use harkara_store::{HistoryEntry, Kind, MemoryKey, Place, Store, StoreError, Vault};
+use harkara_store::{HistoryEntry, Kind, MemoryKey, Place, Store, StoreError, Vault, Wanted};
 use serde_json::{json, Value};
 
 const EDGE: &str = include_str!("../../../tests/corpus/edge-cases.postman_collection.json");
@@ -301,4 +301,35 @@ fn local_values_of_an_environment_can_be_read_back() {
         .unwrap();
     s.set_local_values(&e, &json!({"k": "mine"})).unwrap();
     assert_eq!(s.environment_local(&e).unwrap()["k"], "mine");
+}
+
+#[test]
+fn contents_can_be_replaced_without_losing_rows() {
+    let (mut s, w) = store();
+    let c = s.add_collection(&w, &small()).unwrap();
+    let (a, b, f) = (id(&s, &c, "a"), id(&s, &c, "b"), id(&s, &c, "F"));
+    let new = |id: Option<&String>, content: Option<Value>, items: Vec<Wanted>| Wanted {
+        id: id.cloned(),
+        content,
+        items,
+    };
+    let request = |name: &str| Some(json!({"name": name, "request": "https://new.test"}));
+    // `b` leaves its folder, `c` and `d` disappear, `a` changes and `e` is new.
+    let wanted = vec![
+        new(Some(&b), None, vec![]),
+        new(Some(&f), None, vec![new(None, request("e"), vec![])]),
+        new(Some(&a), request("a2"), vec![]),
+    ];
+    s.replace_items(&c, &wanted).unwrap();
+    assert_eq!(names(&s, &c), ["b", "F", "-e", "a2"]);
+    assert_eq!((id(&s, &c, "b"), id(&s, &c, "a2")), (b, a));
+    assert_eq!(s.search("new.test", 9).unwrap().len(), 2);
+    assert!(s.search("api.test/d", 9).unwrap().is_empty());
+    // A row of another collection is refused.
+    let other = s.add_collection(&w, &small()).unwrap();
+    let foreign = id(&s, &other, "a");
+    assert!(s
+        .replace_items(&c, &[new(Some(&foreign), None, vec![])])
+        .is_err());
+    assert_eq!(names(&s, &c).len(), 4);
 }

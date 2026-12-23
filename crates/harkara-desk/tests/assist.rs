@@ -82,6 +82,7 @@ fn only_open_folders_show_their_contents() {
         id: "c".into(),
         name: "C".into(),
         rows: rows.to_vec().into(),
+        folder: None,
     }];
     let shown = |closed: &[&str], open: &[&str]| -> Vec<String> {
         let set = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<HashSet<_>>();

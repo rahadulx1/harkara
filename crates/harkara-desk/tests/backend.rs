@@ -1172,3 +1172,143 @@ async fn unix_sockets_need_approval_like_files() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn a_folder_is_opened_watched_and_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let repository = dir.path().join("repo");
+    let folder = repository.join("postman/collections/Shop");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(repository.join("postman/environments")).unwrap();
+    std::fs::write(
+        repository.join("postman/environments/dev.environment.yaml"),
+        "values: []\n",
+    )
+    .unwrap();
+    let text = "$kind: http-request\nurl: http://one\nmethod: GET\norder: 1000\n";
+    let file = folder.join("a.request.yaml");
+    std::fs::write(&file, text).unwrap();
+
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::OpenFolder(repository.clone()));
+    let tree = app
+        .wait(|e| match e {
+            Event::Collections(c) if !c.is_empty() => Some(c[0].clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(
+        (tree.name.as_str(), tree.folder.as_deref()),
+        ("Shop", Some(folder.as_path()))
+    );
+    let id = tree.rows[0].id.clone();
+
+    // Someone else changes the file.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    std::fs::write(&file, text.replace("one", "two")).unwrap();
+    let mut item = app
+        .wait(|e| match e {
+            Event::Changed { item_id, item } if *item_id == id => Some(item.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(item["request"]["url"]["raw"], "http://two");
+
+    // A change here reaches the file.
+    item["request"]["url"] = "http://three".into();
+    app.backend.send(Command::Save {
+        item_id: id.clone(),
+        item: item.clone(),
+    });
+    app.wait(|e| matches!(e, Event::Saved { .. }).then_some(()))
+        .await;
+    let written = async {
+        while !std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("http://three")
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), written)
+        .await
+        .unwrap();
+
+    // Changes while the program was closed are found when it starts, on both sides.
+    drop(app);
+    std::fs::write(&file, text.replace("one", "four")).unwrap();
+    let mut app = App::open(dir.path());
+    app.wait(|e| match e {
+        Event::Changed { item, .. } => {
+            Some(assert_eq!(item["request"]["url"]["raw"], "http://four"))
+        }
+        _ => None,
+    })
+    .await;
+
+    // Without its folder, the collection stays and the file is left alone.
+    app.backend.send(Command::CloseFolder(tree.id.clone()));
+    app.wait(|e| match e {
+        Event::Collections(c) => c[0].folder.is_none().then_some(()),
+        _ => None,
+    })
+    .await;
+    app.backend.send(Command::Delete(id));
+    app.wait(|e| matches!(e, Event::Collections(_)).then_some(()))
+        .await;
+    assert!(file.exists());
+}
+
+#[tokio::test]
+async fn a_conflict_is_shown_and_settled() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("c");
+    std::fs::create_dir(&folder).unwrap();
+    let text = "$kind: http-request\nurl: http://one\nmethod: GET\n";
+    let file = folder.join("a.request.yaml");
+    std::fs::write(&file, text).unwrap();
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::OpenFolder(folder.clone()));
+    let (collection, id) = app
+        .wait(|e| match e {
+            Event::Collections(c) if !c.is_empty() => {
+                Some((c[0].id.clone(), c[0].rows[0].id.clone()))
+            }
+            _ => None,
+        })
+        .await;
+    // Git is busy, so nothing is synced until both sides differ.
+    std::fs::create_dir(dir.path().join(".git")).unwrap();
+    std::fs::write(dir.path().join(".git/index.lock"), "").unwrap();
+    std::fs::write(&file, text.replace("one", "theirs")).unwrap();
+    let mine = json!({"name": "a", "request": "http://mine"});
+    app.backend.send(Command::Save {
+        item_id: id.clone(),
+        item: mine,
+    });
+    app.wait(|e| matches!(e, Event::Saved { .. }).then_some(()))
+        .await;
+    std::fs::remove_file(dir.path().join(".git/index.lock")).unwrap();
+    let files = app
+        .wait(|e| match e {
+            Event::Conflict {
+                collection: c,
+                files,
+                ..
+            } if *c == collection => Some(files.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(files, ["a.request.yaml"]);
+    app.backend.send(Command::SettleConflict {
+        collection,
+        side: harkara_desk::folders::Side::Folder,
+    });
+    app.wait(|e| match e {
+        Event::Changed { item, .. } => {
+            Some(assert_eq!(item["request"]["url"]["raw"], "http://theirs"))
+        }
+        _ => None,
+    })
+    .await;
+}

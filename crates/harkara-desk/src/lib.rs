@@ -5,4 +5,5 @@ pub mod backend;
 pub mod connection;
 pub mod document;
 pub mod draft;
+pub mod folders;
 pub mod preview;

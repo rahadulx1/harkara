@@ -789,3 +789,39 @@ fn cookies_can_be_added_and_removed(cx: &mut TestAppContext) {
         w.find_all_by_label("a.test/ x=1").is_empty()
     });
 }
+
+#[gpui_kit::test]
+fn a_folder_stays_in_step_with_open_tabs(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Shop");
+    std::fs::create_dir(&folder).unwrap();
+    let file = folder.join("One.request.yaml");
+    let text = "$kind: http-request\nurl: http://one\nmethod: GET\n";
+    std::fs::write(&file, text).unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let app = ui.app.clone();
+    ui.act(|_, cx| app.update(cx, |a, _| a.open_folder(folder.clone())));
+    ui.wait_for("GET One");
+    ui.click_label("GET One");
+    ui.until("the request is open", |w, _| {
+        w.find("url").value() == Some("http://one")
+    });
+
+    // A clean tab follows the file.
+    std::fs::write(&file, text.replace("one", "two")).unwrap();
+    ui.until("the tab follows", |w, _| {
+        w.find("url").value() == Some("http://two")
+    });
+
+    // An edited one keeps its text, and saving asks because both changed.
+    ui.fill("url", "http://mine");
+    std::fs::write(&file, text.replace("one", "three")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert_eq!(ui.value("url"), "http://mine");
+    ui.press("secondary-s");
+    ui.wait_for("“One” also changed in its folder. Replace that version?");
+    ui.click("dialog-ok");
+    ui.until("the file is written", |_, _| {
+        std::fs::read_to_string(&file).is_ok_and(|t| t.contains("http://mine"))
+    });
+}

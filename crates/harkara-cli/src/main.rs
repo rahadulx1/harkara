@@ -8,7 +8,7 @@ use harkara_engine::{
     load::{run_load, LoadOptions, Profile},
     run, send_item, RunEvent, RunOptions, Session,
 };
-use harkara_formats::docs;
+use harkara_formats::{docs, v3};
 use harkara_http::{ClientCert, EventSink};
 use harkara_mock::{
     capture::{self, Authority, Captured},
@@ -60,6 +60,8 @@ enum Command {
     Capture(CaptureArgs),
     /// Write documentation of a collection
     Docs(DocsArgs),
+    /// Turn a collection file into a folder in Postman's v3 format, or a folder into a file
+    Convert(ConvertArgs),
 }
 
 #[derive(Args)]
@@ -191,6 +193,14 @@ struct MockArgs {
     /// Wait before each answer, in milliseconds
     #[arg(long, value_name = "MS", default_value_t = 0)]
     delay: u64,
+}
+
+#[derive(Args)]
+struct ConvertArgs {
+    /// Collection file, or folder with *.request.yaml files
+    input: PathBuf,
+    /// New folder, or new .json file when the input is a folder
+    output: PathBuf,
 }
 
 #[derive(Args)]
@@ -352,6 +362,7 @@ async fn main() -> ExitCode {
         Command::Mock(a) => mock(a).await,
         Command::Capture(a) => capture(a).await,
         Command::Docs(a) => docs(a),
+        Command::Convert(a) => convert(&a),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -886,6 +897,27 @@ fn docs(a: DocsArgs) -> Result<bool, String> {
         Some(path) if is_html(path) => write(path, &docs::html(&collection))?,
         Some(path) => write(path, &docs::markdown(&collection))?,
         None => print(&docs::markdown(&collection))?,
+    }
+    Ok(true)
+}
+
+fn convert(a: &ConvertArgs) -> Result<bool, String> {
+    let collection = input::collection(&a.input)?;
+    let used = std::fs::read_dir(&a.output).map_or(a.output.exists(), |mut d| d.next().is_some());
+    if used {
+        return Err(format!("{} exists already", a.output.display()));
+    }
+    let value = harkara_formats::export_v21(&collection);
+    if a.input.is_dir() {
+        let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+        write(&a.output, &text)?;
+        return Ok(true);
+    }
+    let written = v3::write(&value);
+    input::warn(&written.report);
+    std::fs::create_dir_all(&a.output).map_err(|e| e.to_string())?;
+    for (name, text) in &written.files {
+        v3::write_file(&a.output, name, Some(text)).map_err(|e| format!("{name}: {e}"))?;
     }
     Ok(true)
 }

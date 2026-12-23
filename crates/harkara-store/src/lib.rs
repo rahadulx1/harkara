@@ -5,7 +5,7 @@
 mod tree;
 mod vault;
 
-pub use tree::{Kind, Place, SearchHit, TreeRow};
+pub use tree::{Kind, Place, SearchHit, TreeRow, Wanted};
 pub use vault::{Key, KeySource, KeychainKey, MemoryKey, Vault};
 
 use harkara_formats::Environment;

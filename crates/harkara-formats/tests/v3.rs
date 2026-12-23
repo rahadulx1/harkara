@@ -1,4 +1,4 @@
-use harkara_formats::v3::{self, Files};
+use harkara_formats::v3::{self, Files, Written};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -53,7 +53,7 @@ fn postmans_files_and_ours_mean_the_same() {
             .all(|w| w.message.contains("only one script")),
         "{report:?}"
     );
-    let (written, _) = v3::write(&probe());
+    let Written { files: written, .. } = v3::write(&probe());
     let (mut ours, _) = v3::read("probe", &written).unwrap();
     // Postman turns disabled scripts on, and names the reserved file `CON` just `-`.
     for c in [&mut theirs, &mut ours] {
@@ -113,9 +113,9 @@ fn postmans_files_and_ours_mean_the_same() {
 
 #[test]
 fn a_collection_survives_the_way_to_files_and_back() {
-    let (files, _) = v3::write(&probe());
+    let Written { files, .. } = v3::write(&probe());
     let (c, _) = v3::read("x", &files).unwrap();
-    assert_eq!(v3::write(&c).0, files);
+    assert_eq!(v3::write(&c).files, files);
     assert_eq!(c["info"]["name"], "Probe / one");
     let url = find(&c, "Url parts");
     assert_eq!(url["request"]["description"], "Desc **x**");
@@ -151,7 +151,7 @@ fn a_collection_survives_the_way_to_files_and_back() {
 
 #[test]
 fn what_the_format_cannot_hold_is_reported() {
-    let (files, report) = v3::write(&probe());
+    let Written { files, report, .. } = v3::write(&probe());
     let all: Vec<_> = report
         .warnings
         .iter()
@@ -205,7 +205,7 @@ fn hand_written_files_are_read() {
     assert!(report.warnings.iter().any(|w| w.path == "ws.request.yaml"));
 
     // Files keep their names, order and unknown fields.
-    let (written, _) = v3::write(&c);
+    let Written { files: written, .. } = v3::write(&c);
     let book = &written["get-book.request.yaml"];
     assert!(
         book.contains("order: 2000\n")
@@ -236,7 +236,7 @@ fn a_new_request_goes_between_without_renumbering() {
         .as_array_mut()
         .unwrap()
         .insert(1, json!({"name": "new", "request": {"url": "x"}}));
-    let (written, _) = v3::write(&c);
+    let Written { files: written, .. } = v3::write(&c);
     assert!(written["new.request.yaml"].contains("order: 1500\n"));
     assert!(written["b.request.yaml"].contains("order: 2000\n"));
 }
@@ -300,7 +300,7 @@ fn text_keeps_its_exact_form() {
         "\u{0}",
     ] {
         let c = json!({"info": {"name": "c"}, "item": [{"name": "r", "request": {"url": "x", "body": {"mode": "raw", "raw": text}}}]});
-        let (written, _) = v3::write(&c);
+        let Written { files: written, .. } = v3::write(&c);
         let (back, _) = v3::read("c", &written).unwrap_or_else(|e| panic!("{text:?}: {e}"));
         assert_eq!(
             back["item"][0]["request"]["body"]["raw"], text,
@@ -315,7 +315,7 @@ fn names_cannot_leave_the_folder() {
     let item =
         |name: &str| json!({"name": name, "item": [{"name": name, "request": {"url": "x"}}]});
     let c = json!({"info": {"name": "c"}, "item": [item(".."), item("../../x"), item("/etc"), item(".resources"), item("a\\..\\b"), item("a\u{0}b"), item("NUL")]});
-    for path in v3::write(&c).0.keys() {
+    for path in v3::write(&c).files.keys() {
         let parts: Vec<_> = path.split('/').collect();
         assert!(
             !path.starts_with('/')
@@ -325,7 +325,7 @@ fn names_cannot_leave_the_folder() {
             "{path}"
         );
     }
-    let (back, _) = v3::read("c", &v3::write(&c).0).unwrap();
+    let (back, _) = v3::read("c", &v3::write(&c).files).unwrap();
     assert_eq!(back["item"].as_array().unwrap().len(), 7);
     assert_eq!(back["item"][3]["name"], ".resources");
 }
@@ -354,4 +354,40 @@ fn links_are_not_followed() {
     // Removing the last file also removes the folders it needed.
     v3::write_file(&root, "a/b/x.request.yaml", None).unwrap();
     assert!(!root.join("a").exists() && root.exists());
+}
+
+#[test]
+fn every_item_has_a_path_in_the_order_of_the_sidebar() {
+    let item = |name: &str| json!({"name": name, "request": "x"});
+    let c = json!({"info": {"name": "c"}, "item": [item("b"), {"name": "f", "item": [item("x"), {"name": "g", "item": []}]}, item("a")]});
+    assert_eq!(
+        v3::write(&c).paths,
+        [
+            "b.request.yaml",
+            "f/",
+            "f/x.request.yaml",
+            "f/g/",
+            "a.request.yaml"
+        ]
+    );
+}
+
+#[test]
+fn environments_are_read() {
+    let e = v3::read_environment("dev", "name: Dev\nvalues:\n  - key: a\n    value: 'n'\n  - {key: s, secret: true}\n  - {key: off, value: x, disabled: true}\n").unwrap();
+    assert_eq!(e["name"], "Dev");
+    assert_eq!(
+        e["values"][0],
+        json!({"key": "a", "value": "n", "enabled": true, "type": "default"})
+    );
+    assert_eq!(
+        e["values"][1],
+        json!({"key": "s", "value": "", "enabled": true, "type": "secret"})
+    );
+    assert_eq!(e["values"][2]["enabled"], false);
+    assert_eq!(
+        v3::read_environment("dev", "values: []").unwrap()["name"],
+        "dev"
+    );
+    assert!(v3::read_environment("dev", "a: 1").is_err());
 }

@@ -22,7 +22,7 @@ use gpui_kit::{
     px, uniform_list, App, ClipboardItem, Context, Entity, EventEmitter, Focusable,
     PathPromptOptions, SharedString, Subscription, Window,
 };
-use harkara_desk::{backend::Command, draft::Draft};
+use harkara_desk::{backend::Command, draft::Draft, folders::Side};
 use harkara_formats::{
     code::{generate, Language},
     Report,
@@ -265,6 +265,7 @@ impl Harkara {
         let app = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, _| {
             let (files, pasted, input) = (app.clone(), app.clone(), text.clone());
+            let folder = app.clone();
             dialog
                 .title(title("Import"))
                 .w(px(560.))
@@ -278,6 +279,14 @@ impl Harkara {
                         .flex()
                         .justify_end()
                         .gap_2()
+                        .child(
+                            Button::new("import-folder")
+                                .label("Open a folder")
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let _ = folder.update(cx, |a, cx| a.import_folder(window, cx));
+                                }),
+                        )
                         .child(Button::new("import-files").label("Choose files").on_click(
                             move |_, window, cx| {
                                 window.close_dialog(cx);
@@ -308,6 +317,74 @@ impl Harkara {
         }
     }
 
+    /// Asks whose version to keep of files that changed on both sides.
+    pub(crate) fn ask_side(
+        &mut self,
+        collection: String,
+        name: String,
+        files: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let app = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let choice = |id: &'static str, label: &'static str, side: Side| {
+                let (app, collection) = (app.clone(), collection.clone());
+                Button::new(id).label(label).on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    let collection = collection.clone();
+                    let command = Command::SettleConflict { collection, side };
+                    let _ = app.update(cx, |a, _| a.send(command));
+                })
+            };
+            let muted = cx.theme().muted_foreground;
+            let list = files.iter().map(|f| div().truncate().child(f.clone()));
+            dialog
+                .title(title(format!("“{name}” changed here and in its folder")))
+                .w(px(560.))
+                .child("Which version of these files do you want to keep?")
+                .child(
+                    div()
+                        .id("conflict-files")
+                        .py_2()
+                        .max_h(px(240.))
+                        .overflow_y_scroll()
+                        .text_sm()
+                        .text_color(muted)
+                        .children(list),
+                )
+                .footer(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(choice(
+                            "keep-folder",
+                            "Use the folder's version",
+                            Side::Folder,
+                        ))
+                        .child(choice("keep-mine", "Keep mine", Side::Mine)),
+                )
+        });
+    }
+
+    fn import_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                let _ = this.update(cx, |this, _| {
+                    paths.into_iter().for_each(|p| this.open_folder(p));
+                });
+            }
+        })
+        .detach();
+    }
+
     fn import_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -335,7 +412,8 @@ impl Harkara {
 
     pub(crate) fn show_report(
         &mut self,
-        name: String,
+        heading: String,
+        summary: String,
         report: Report,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -351,18 +429,20 @@ impl Harkara {
                         div()
                             .h(px(40.))
                             .child(div().truncate().child(w.message.clone()))
-                            .child(div().truncate().text_xs().text_color(muted).child(w.path.clone()))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(w.path.clone()),
+                            )
                     })
                     .collect()
             });
-            let summary = format!(
-                "{} requests and {} folders were imported. These parts are kept, but do not work yet:",
-                report.requests, report.folders
-            );
             dialog
-                .title(title(format!("Imported {name}")))
+                .title(title(heading.clone()))
                 .w(px(560.))
-                .child(summary)
+                .child(summary.clone())
                 .child(div().h(px(280.)).child(list.size_full()))
         });
     }
