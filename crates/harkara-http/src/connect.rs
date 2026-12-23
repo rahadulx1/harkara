@@ -1,0 +1,293 @@
+use crate::{body::Body, h1::H1, h2_client, tls, Error, Exchange, HttpVersion, Payload, Proxy, Request, Settings, Timing};
+use base64::{prelude::BASE64_STANDARD, Engine};
+use bytes::Bytes;
+use futures_util::{stream::FuturesUnordered, StreamExt};
+use harkara_model::url::WireUrl;
+use rustls::{pki_types::ServerName, ClientConfig};
+use std::{collections::HashMap, io, net::SocketAddr, sync::Arc, sync::Mutex, time::Duration, time::Instant};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+
+pub(crate) trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
+pub(crate) type Stream = Box<dyn Io>;
+
+const IDLE_LIMIT: Duration = Duration::from_secs(60);
+const IDLE_PER_HOST: usize = 8;
+/// Head start for each address before the next one is tried as well.
+const ADDRESS_STAGGER: Duration = Duration::from_millis(250);
+
+/// Everything that makes two connections interchangeable.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Key {
+    origin: String,
+    tls: Option<TlsKey>,
+    proxy: Option<(String, Option<(String, String)>)>,
+    version: HttpVersion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct TlsKey {
+    verify: bool,
+    ca: Option<String>,
+    client: Option<(String, String)>,
+    version: HttpVersion,
+}
+
+enum Wire {
+    H1(H1),
+    H2(h2::client::SendRequest<Bytes>),
+}
+
+pub(crate) struct Connection {
+    wire: Wire,
+    key: Key,
+    /// Credentials for a plain HTTP proxy, which reads them from each request.
+    forward_proxy: Option<Proxy>,
+    pub timing: Timing,
+    pub remote: Option<SocketAddr>,
+    pub reused: bool,
+    pub tls: Option<String>,
+}
+
+struct Idle {
+    connection: Connection,
+    since: Instant,
+}
+
+#[derive(Default)]
+pub(crate) struct Pool {
+    idle: Mutex<HashMap<Key, Vec<Idle>>>,
+    tls: Mutex<HashMap<TlsKey, Arc<ClientConfig>>>,
+}
+
+fn bypassed(proxy: &Proxy, host: &str) -> bool {
+    let matches = |rule: &String| {
+        let rule = rule.trim_start_matches("*.").trim_start_matches('.');
+        rule == "*" || host == rule || host.strip_suffix(rule).is_some_and(|h| h.ends_with('.'))
+    };
+    proxy.bypass.iter().any(matches)
+}
+
+impl Pool {
+    pub async fn get(&self, url: &WireUrl, s: &Settings) -> Result<Connection, Error> {
+        let secure = url.scheme == "https";
+        let port = match &url.port {
+            Some(p) => p.parse().map_err(|_| Error::InvalidUrl(url.href.clone()))?,
+            None if secure => 443,
+            None => 80,
+        };
+        let proxy = s.proxy.as_ref().filter(|p| !bypassed(p, &url.host));
+        let tls = secure.then(|| TlsKey {
+            verify: s.verify_tls,
+            ca: s.extra_ca_pem.clone(),
+            client: s.client_cert_pem.clone(),
+            version: s.version,
+        });
+        let key = Key {
+            origin: format!("{}://{}:{port}", url.scheme, url.host),
+            tls,
+            proxy: proxy.map(|p| (p.address.clone(), p.credentials.clone())),
+            version: s.version,
+        };
+        match self.take(&key) {
+            Some(c) => Ok(c),
+            None => self.open(url, port, key, proxy, s).await,
+        }
+    }
+
+    fn take(&self, key: &Key) -> Option<Connection> {
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        let list = idle.get_mut(key)?;
+        while let Some(mut found) = list.pop() {
+            if found.since.elapsed() < IDLE_LIMIT && found.connection.is_alive() {
+                found.connection.reused = true;
+                found.connection.timing = Timing::default();
+                return Some(found.connection);
+            }
+        }
+        None
+    }
+
+    fn put(&self, connection: Connection) {
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        let list = idle.entry(connection.key.clone()).or_default();
+        list.retain(|i| i.since.elapsed() < IDLE_LIMIT);
+        if list.len() < IDLE_PER_HOST {
+            list.push(Idle { connection, since: Instant::now() });
+        }
+    }
+
+    fn tls_config(&self, key: &TlsKey, s: &Settings) -> Result<Arc<ClientConfig>, Error> {
+        let mut cache = self.tls.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = cache.get(key) {
+            return Ok(c.clone());
+        }
+        let config = Arc::new(tls::config(s)?);
+        cache.insert(key.clone(), config.clone());
+        Ok(config)
+    }
+
+    async fn open(
+        &self,
+        url: &WireUrl,
+        port: u16,
+        key: Key,
+        proxy: Option<&Proxy>,
+        s: &Settings,
+    ) -> Result<Connection, Error> {
+        let mut timing = Timing::default();
+        let (host, dial_port) = match proxy {
+            Some(p) => {
+                let (h, port) = p.address.rsplit_once(':').unwrap_or((&p.address, "8080"));
+                (h, port.parse().map_err(|_| Error::Proxy(format!("invalid address {}", p.address)))?)
+            }
+            None => (url.host.as_str(), port),
+        };
+        let start = Instant::now();
+        let addresses: Vec<_> = tokio::net::lookup_host((host, dial_port))
+            .await
+            .map_err(|source| Error::Dns { host: host.into(), source })?
+            .collect();
+        timing.dns = Some(start.elapsed());
+        let start = Instant::now();
+        let tcp = dial(&addresses)
+            .await
+            .map_err(|source| Error::Connect { address: format!("{host}:{dial_port}"), source })?;
+        timing.connect = Some(start.elapsed());
+        tcp.set_nodelay(true)?;
+        let remote = tcp.peer_addr().ok();
+        let mut stream: Stream = Box::new(tcp);
+        let mut forward_proxy = proxy.cloned();
+        let mut tls_version = None;
+        let mut use_h2 = false;
+        if let Some(tls_key) = &key.tls {
+            if let Some(p) = forward_proxy.take() {
+                let target = format!("{}:{port}", url.authority.trim_end_matches(&format!(":{port}")));
+                stream = H1::new(stream).tunnel(&target, proxy_authorization(&p)).await?;
+            }
+            let start = Instant::now();
+            let failed = |source| Error::Tls { host: url.host.clone(), source };
+            let name = ServerName::try_from(url.host.clone())
+                .map_err(|e| failed(io::Error::new(io::ErrorKind::InvalidInput, e)))?;
+            let connector = tokio_rustls::TlsConnector::from(self.tls_config(tls_key, s)?);
+            let secured = connector.connect(name, stream).await.map_err(failed)?;
+            timing.tls = Some(start.elapsed());
+            let session = secured.get_ref().1;
+            tls_version = session.protocol_version().and_then(|v| v.as_str()).map(|v| v.replace('_', "."));
+            use_h2 = session.alpn_protocol() == Some(b"h2");
+            stream = Box::new(secured);
+        } else if s.version == HttpVersion::Http2 {
+            use_h2 = true;
+        }
+        let wire = if use_h2 { Wire::H2(h2_client::handshake(stream).await?) } else { Wire::H1(H1::new(stream)) };
+        Ok(Connection { wire, key, forward_proxy, timing, remote, reused: false, tls: tls_version })
+    }
+}
+
+fn proxy_authorization(p: &Proxy) -> Option<String> {
+    let (user, password) = p.credentials.as_ref()?;
+    Some(format!("Basic {}", BASE64_STANDARD.encode(format!("{user}:{password}"))))
+}
+
+/// Tries every address, starting the next one early when the first is slow.
+async fn dial(addresses: &[SocketAddr]) -> io::Result<TcpStream> {
+    let mut attempts = FuturesUnordered::new();
+    for (i, address) in addresses.iter().enumerate() {
+        attempts.push(TcpStream::connect(*address));
+        let more = i + 1 < addresses.len();
+        loop {
+            tokio::select! {
+                result = attempts.next() => match result {
+                    Some(Ok(stream)) => return Ok(stream),
+                    Some(Err(e)) if attempts.is_empty() && !more => return Err(e),
+                    Some(Err(_)) if attempts.is_empty() => break,
+                    _ => {}
+                },
+                _ = tokio::time::sleep(ADDRESS_STAGGER), if more => break,
+            }
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, "the name has no addresses"))
+}
+
+impl Connection {
+    fn is_alive(&mut self) -> bool {
+        match &mut self.wire {
+            Wire::H1(h) => h.is_alive(),
+            Wire::H2(h) => {
+                let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+                !matches!(h.poll_ready(&mut cx), std::task::Poll::Ready(Err(_)))
+            }
+        }
+    }
+
+    /// Sends one request, fills in the exchange, and returns the connection to the pool.
+    pub async fn run(mut self, pool: &Pool, request: &Request, exchange: &mut Exchange) -> Result<Body, Error> {
+        let body = match &mut self.wire {
+            Wire::H1(h1) => {
+                let mut target = request.url.path_and_query.clone();
+                if let Some(p) = &self.forward_proxy {
+                    target = format!("{}://{}{target}", request.url.scheme, request.url.authority);
+                    if let Some(value) = proxy_authorization(p) {
+                        exchange.request_headers.push(("Proxy-Authorization".into(), value));
+                    }
+                }
+                let (body, reusable) = h1.run(&target, &request.payload, exchange).await?;
+                if !reusable {
+                    return Ok(body);
+                }
+                body
+            }
+            Wire::H2(sender) => {
+                exchange.version = "HTTP/2";
+                let sender = sender.clone();
+                // Other requests may share this connection while it is busy.
+                let copy = Connection {
+                    wire: Wire::H2(sender.clone()),
+                    key: self.key.clone(),
+                    forward_proxy: None,
+                    timing: Timing::default(),
+                    remote: self.remote,
+                    reused: true,
+                    tls: self.tls.clone(),
+                };
+                pool.put(copy);
+                return h2_client::run(sender, request, exchange).await;
+            }
+        };
+        pool.put(self);
+        Ok(body)
+    }
+}
+
+/// Reads a payload piece by piece.
+pub(crate) async fn each_chunk<F, Fut>(payload: &Payload, mut send: F) -> Result<(), Error>
+where
+    F: FnMut(Bytes) -> Fut,
+    Fut: std::future::Future<Output = Result<(), Error>>,
+{
+    use tokio::io::AsyncReadExt;
+    let segments = match payload {
+        Payload::Empty => return Ok(()),
+        Payload::Bytes(b) => return send(Bytes::copy_from_slice(b)).await,
+        Payload::Segments(s) => s,
+    };
+    for segment in segments {
+        match segment {
+            crate::Segment::Bytes(b) => send(Bytes::copy_from_slice(b)).await?,
+            crate::Segment::File { path, len } => {
+                // `take` keeps the promise made in Content-Length if the file grows.
+                let mut file = tokio::fs::File::open(path).await?.take(*len);
+                loop {
+                    let mut chunk = bytes::BytesMut::with_capacity(64 * 1024);
+                    if file.read_buf(&mut chunk).await? == 0 {
+                        break;
+                    }
+                    send(chunk.freeze()).await?;
+                }
+            }
+        }
+    }
+    Ok(())
+}

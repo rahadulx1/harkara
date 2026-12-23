@@ -1,0 +1,33 @@
+[package]
+name = "harkara-http"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+brotli = "9.1.6"
+bytes = "1.12.2"
+cookie_store = "0.22.1"
+flate2 = "1.1.11"
+futures-util = "0.3.34"
+h2 = "0.4.21"
+harkara-model.workspace = true
+http = "1.6.0"
+httparse = "1.10.1"
+memmap2 = "0.9.12"
+mime_guess = "2.0.5"
+rand = "0.10.5"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls-platform-verifier = "0.7.1"
+serde_json.workspace = true
+tempfile = "3.27.0"
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+url = "2.5.9"
+zstd = "0.14.6"
+
+[dev-dependencies]
+echo-server.workspace = true
+rcgen = "0.14.12"
