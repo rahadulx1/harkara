@@ -25,6 +25,7 @@ fn main() {
         .detach();
         let launch = Launch {
             database: harkara_app::database_path(),
+            keys: Box::new(harkara_store::KeychainKey),
         };
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Harkara::new(launch, window, cx))

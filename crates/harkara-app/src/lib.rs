@@ -17,7 +17,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         ActiveTheme, Selectable, Sizable,
     },
-    App, Hsla, KeyBinding, Role, SharedString,
+    App, ElementId, Hsla, KeyBinding, Role, SharedString,
 };
 use harkara_desk::assist::Color;
 use std::path::PathBuf;
@@ -129,11 +129,16 @@ pub(crate) fn tab_button(id: &'static str, label: impl Into<SharedString>, on: b
         .aria_selected(on)
 }
 
-pub(crate) fn action_button(id: &'static str, icon: IconName, name: &'static str) -> Button {
+pub(crate) fn action_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    name: impl Into<SharedString>,
+) -> Button {
+    let name = name.into();
     Button::new(id)
         .small()
         .ghost()
         .icon(icon)
-        .accessibility_label(name)
+        .accessibility_label(name.clone())
         .tooltip(name)
 }

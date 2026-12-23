@@ -4,10 +4,12 @@ use crate::document::{pretty_json, Document};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
 use harkara_engine::{items, oauth2, run, send_item, RunEvent, RunOptions, Session};
-use harkara_formats::{export_v21, import, parse_data, Report};
+use harkara_formats::{encode_component, export_v21, import, parse_data, Report};
 use harkara_http::{Client, CookieJar, Response};
 use harkara_model::{Auth, Collection, Fields, Node};
-use harkara_store::{empty_environment, HistoryEntry, Place, SearchHit, Store, TreeRow};
+use harkara_store::{
+    empty_environment, HistoryEntry, KeySource, Place, SearchHit, Store, TreeRow, Vault,
+};
 use harkara_vars::{Scope, ScopeKind};
 use serde_json::{json, Value};
 use std::{
@@ -26,6 +28,49 @@ const HISTORY_SHOWN: usize = 500;
 /// How long a login page may stay open.
 const LOGIN_LIMIT: Duration = Duration::from_secs(600);
 const SEARCH_RESULTS: usize = 100;
+
+/// Text that must not appear in debug output.
+#[derive(Clone)]
+pub struct Hidden(String);
+
+impl From<&str> for Hidden {
+    fn from(s: &str) -> Self {
+        Self(s.into())
+    }
+}
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(MASK)
+    }
+}
+
+const MASK: &str = "••••";
+
+/// Secrets to keep out of the console.
+#[derive(Clone, Default)]
+struct Secrets(Arc<Vec<String>>);
+
+impl Secrets {
+    fn new(values: impl Iterator<Item = String>) -> Self {
+        // Hiding very short ones would make every message unreadable.
+        let mut all: Vec<_> = values.filter(|v| v.chars().count() >= 4).collect();
+        let encoded: Vec<_> = all.iter().map(|v| encode_component(v)).collect();
+        all.extend(encoded);
+        // Longer ones first, because one may contain another.
+        all.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        all.dedup();
+        Self(Arc::new(all))
+    }
+
+    fn mask(&self, text: String) -> String {
+        let hide = |t: String, s: &String| match t.contains(s.as_str()) {
+            true => t.replace(s.as_str(), MASK),
+            false => t,
+        };
+        self.0.iter().fold(text, hide)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -133,6 +178,11 @@ pub enum Command {
     ClearCookies,
     /// Window settings, stored as given. Known keys also configure requests.
     SaveSettings(Value),
+    /// Stores a secret in the vault, or removes it.
+    SetSecret {
+        name: String,
+        secret: Option<Hidden>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -171,6 +221,8 @@ pub enum Event {
         tab: u64,
         variables: Vec<Variable>,
     },
+    /// Names of the secrets in the vault.
+    Vault(Vec<String>),
     ParentOpened {
         collection: String,
         folder: Option<String>,
@@ -205,6 +257,7 @@ pub enum Event {
 
 #[derive(Debug, Clone, Default)]
 pub struct Ready {
+    pub secrets: Vec<String>,
     pub collections: Vec<CollectionTree>,
     pub environments: Vec<harkara_store::Named>,
     pub history: Vec<HistoryEntry>,
@@ -236,6 +289,7 @@ pub struct Variable {
     pub name: String,
     pub value: String,
     pub scope: &'static str,
+    pub secret: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -271,6 +325,8 @@ struct Finished {
     environment: Option<String>,
     /// Scopes as they were before the request, to find out what scripts changed.
     before: [Scope; 3],
+    /// As it was given to the scripts.
+    vault: Option<Fields>,
     session: Session,
     result: Done,
 }
@@ -300,18 +356,23 @@ pub struct Backend {
 }
 
 impl Backend {
-    pub fn start(database: PathBuf) -> (Self, UnboundedReceiver<Event>) {
+    pub fn start(
+        database: PathBuf,
+        keys: Box<dyn KeySource + Send>,
+    ) -> (Self, UnboundedReceiver<Event>) {
         let (events, receiver) = unbounded();
         let (messages, inbox) = mpsc::channel();
         let own = messages.clone();
         let thread =
-            std::thread::spawn(move || match Worker::new(&database, own, events.clone()) {
-                Ok(worker) => worker.run(inbox),
-                Err(e) => {
-                    let text = format!("could not open {}: {e}", database.display());
-                    let _ = events.unbounded_send(Event::Notice { error: true, text });
-                }
-            });
+            std::thread::spawn(
+                move || match Worker::new(&database, keys, own, events.clone()) {
+                    Ok(worker) => worker.run(inbox),
+                    Err(e) => {
+                        let text = format!("could not open {}: {e}", database.display());
+                        let _ = events.unbounded_send(Event::Notice { error: true, text });
+                    }
+                },
+            );
         let backend = Self {
             messages,
             thread: Some(thread),
@@ -342,6 +403,8 @@ struct Worker {
     messages: mpsc::Sender<Message>,
     runtime: tokio::runtime::Runtime,
     client: Client,
+    /// Asked only when the vault is used, because the system may ask the user in turn.
+    keys: Box<dyn KeySource + Send>,
     cookies: Arc<CookieJar>,
     tokens: Arc<oauth2::Tokens>,
     /// Logins that wait for the browser.
@@ -355,6 +418,7 @@ struct Worker {
 impl Worker {
     fn new(
         path: &std::path::Path,
+        keys: Box<dyn KeySource + Send>,
         messages: mpsc::Sender<Message>,
         events: UnboundedSender<Event>,
     ) -> Result<Self, Failure> {
@@ -374,6 +438,7 @@ impl Worker {
                 .enable_all()
                 .build()?,
             client: Client::new(),
+            keys,
             cookies: Arc::new(cookies),
             tokens: Arc::new(oauth2::Tokens::from_json(&tokens)),
             logins: HashMap::new(),
@@ -390,6 +455,7 @@ impl Worker {
             history: worker.store.history(&worker.workspace, HISTORY_SHOWN)?,
             tabs: worker.store.tabs(&worker.workspace)?,
             settings: app,
+            secrets: worker.store.secret_names()?,
         }));
         Ok(worker)
     }
@@ -634,16 +700,26 @@ impl Worker {
                 };
                 let scopes = self.scopes(owner.as_deref(), environment.as_deref())?;
                 let mut variables: Vec<Variable> = vec![];
+                let hidden = self.secret_keys(environment.as_deref())?;
                 for (scope, name) in scopes.iter().zip(["environment", "collection", "globals"]) {
                     for (key, value) in scope.iter() {
                         if !variables.iter().any(|v| v.name == *key) {
                             variables.push(Variable {
                                 name: key.clone(),
+                                secret: name == "environment" && hidden.contains(key),
                                 value: plain(value),
                                 scope: name,
                             });
                         }
                     }
+                }
+                for name in self.store.secret_names()? {
+                    variables.push(Variable {
+                        name: format!("vault:{name}"),
+                        value: String::new(),
+                        scope: "vault",
+                        secret: true,
+                    });
                 }
                 self.emit(Event::Variables { tab, variables });
             }
@@ -677,6 +753,15 @@ impl Worker {
             Command::ClearCookies => {
                 self.cookies.clear();
                 self.store.set_setting("cookies", &self.cookies.to_json())?;
+            }
+            Command::SetSecret { name, secret } => {
+                match secret {
+                    Some(Hidden(secret)) => {
+                        Vault::open(&mut self.store, &*self.keys)?.set(&name, &secret)?;
+                    }
+                    None => self.store.remove_secret(&name)?,
+                }
+                self.emit(Event::Vault(self.store.secret_names()?));
             }
             Command::SaveSettings(app) => {
                 self.settings = engine_settings(&app);
@@ -822,6 +907,14 @@ impl Worker {
         let owner = owner.transpose()?;
         let before = self.scopes(owner.as_deref(), environment.as_deref())?;
         let mut session = self.session(&before);
+        let text = collection.to_value().to_string();
+        let secrets = self.prepare_secrets(
+            &mut session,
+            owner.as_deref(),
+            environment.as_deref(),
+            &text,
+        )?;
+        let vault = session.variables.vault.clone();
         let (cancel, cancelled) = oneshot::channel();
         self.running.insert(tab, cancel);
 
@@ -843,7 +936,7 @@ impl Worker {
             let started = std::time::Instant::now();
             let mut response = None;
             let mut emit = |event: RunEvent| match event {
-                RunEvent::Console { level, args } => log(&events, tab, level, &args),
+                RunEvent::Console { level, args } => log(&events, tab, level, &args, &secrets),
                 RunEvent::Response(r) => response = Some(r),
                 _ => {}
             };
@@ -872,6 +965,11 @@ impl Worker {
                     }
                 }
             };
+            for x in &outcome.execution.exchanges {
+                let ms = x.timing.total.as_millis();
+                let text = format!("{} {} → {} ({ms} ms)", x.method, x.url, x.status);
+                log(&events, tab, "request".into(), &[text.into()], &secrets);
+            }
             history.duration_ms = started.elapsed().as_millis() as u64;
             if let Some(response) = &outcome.response {
                 history.duration_ms = response.total_time().as_millis() as u64;
@@ -881,6 +979,7 @@ impl Worker {
                 collection: owner,
                 environment,
                 before,
+                vault,
                 session,
                 result: Done::Sent(Box::new(history), outcome),
             })));
@@ -894,7 +993,7 @@ impl Worker {
 
     /// The auth settings with the variables that a request would see.
     fn resolved_auth(
-        &self,
+        &mut self,
         auth: &Value,
         item_id: Option<&str>,
         environment: Option<&str>,
@@ -910,6 +1009,7 @@ impl Worker {
         for (kind, scope) in SCOPES.into_iter().zip(scopes) {
             *variables.scope_mut(kind) = scope;
         }
+        variables.vault = self.open_vault(owner.as_deref(), &auth.to_string())?;
         let auth = Auth::from_value(auth);
         let (_, auth) = harkara_engine::resolve(&Value::Null, auth.as_ref(), &variables);
         Ok(auth.ok_or("there are no auth settings")?)
@@ -960,6 +1060,75 @@ impl Worker {
         Ok(())
     }
 
+    /// Variables of an environment that are marked as secret.
+    fn secret_keys(&self, environment: Option<&str>) -> Result<Vec<String>, Failure> {
+        let Some(id) = environment else {
+            return Ok(vec![]);
+        };
+        let environment = self.store.environment(id)?;
+        Ok(environment
+            .secret_keys()
+            .into_iter()
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Opens the vault when `text`, everything a request is made of, refers to it.
+    ///
+    /// A collection may come from anyone and could send secrets to any server, so it needs the
+    /// user's permission. Requests outside of collections were typed or pasted here.
+    fn open_vault(&mut self, owner: Option<&str>, text: &str) -> Result<Option<Fields>, Failure> {
+        let in_request = text.contains("{{vault:");
+        if !in_request && !text.contains("pm.vault") {
+            return Ok(None);
+        }
+        if let Some(id) = owner {
+            let app = self.store.setting("app")?.unwrap_or_default();
+            let allowed = app["vaultCollections"].as_array().into_iter().flatten();
+            if !allowed.into_iter().any(|a| a == id) {
+                if in_request {
+                    return Err("this collection has no permission to use the vault. You can give it in the Vault window".into());
+                }
+                return Ok(None);
+            }
+        }
+        let names = self.store.secret_names()?;
+        let vault = Vault::open(&mut self.store, &*self.keys)?;
+        let mut all = Fields::new();
+        for name in names {
+            if let Some(secret) = vault.get(&name)? {
+                all.insert(name, secret.as_str().into());
+            }
+        }
+        Ok(Some(all))
+    }
+
+    /// Gives a session the vault if it may have it, and collects what the console must hide.
+    fn prepare_secrets(
+        &mut self,
+        session: &mut Session,
+        owner: Option<&str>,
+        environment: Option<&str>,
+        text: &str,
+    ) -> Result<Secrets, Failure> {
+        let scopes = SCOPES.map(|k| session.variables.scope(k).to_values().to_string());
+        let vault = self.open_vault(owner, &(text.to_owned() + &scopes.concat()))?;
+        // A request from the history has no owner, but its scripts may come from a collection.
+        session.script_vault = vault.is_some() && owner.is_some();
+        let hidden = self.secret_keys(environment)?;
+        let environment = session.variables.scope(ScopeKind::Environment);
+        let hidden = hidden.iter().filter_map(|k| environment.get(k));
+        let secrets = Secrets::new(
+            vault
+                .iter()
+                .flat_map(Fields::values)
+                .chain(hidden)
+                .map(plain),
+        );
+        session.variables.vault = vault;
+        Ok(secrets)
+    }
+
     /// A session with these variables, reused when one is free.
     fn session(&mut self, scopes: &[Scope; 3]) -> Session {
         let new = || Session::sharing(self.client.clone(), self.cookies.clone());
@@ -1000,13 +1169,21 @@ impl Worker {
         let values = before[1].to_values();
         collection.fields.insert("variable".into(), values);
         let mut session = self.session(&before);
+        let text = collection.to_value().to_string();
+        let secrets = self.prepare_secrets(
+            &mut session,
+            Some(&collection_id),
+            environment.as_deref(),
+            &text,
+        )?;
+        let vault = session.variables.vault.clone();
         let (cancel, cancelled) = oneshot::channel();
         self.running.insert(tab, cancel);
         let (events, messages) = (self.events.clone(), self.messages.clone());
         let (client, cookies) = (self.client.clone(), self.cookies.clone());
         self.runtime.spawn(async move {
             let mut emit = |event: RunEvent| match event {
-                RunEvent::Console { level, args } => log(&events, tab, level, &args),
+                RunEvent::Console { level, args } => log(&events, tab, level, &args, &secrets),
                 RunEvent::ItemDone(step) => {
                     let _ = events.unbounded_send(Event::RunStep { tab, step });
                 }
@@ -1031,6 +1208,7 @@ impl Worker {
                 collection: Some(collection_id),
                 environment,
                 before,
+                vault,
                 session,
                 result: Done::Ran(error),
             })));
@@ -1085,6 +1263,15 @@ impl Worker {
             self.store
                 .set_setting("globals", &json!(scope.as_object()))?;
         }
+        if let (Some(old), Some(new)) = (&done.vault, &done.session.variables.vault) {
+            for name in old.keys().filter(|k| !new.contains_key(*k)) {
+                self.store.remove_secret(name)?;
+            }
+            let mut vault = Vault::open(&mut self.store, &*self.keys)?;
+            for (name, value) in new.iter().filter(|(k, v)| old.get(*k) != Some(v)) {
+                vault.set(name, &plain(value))?;
+            }
+        }
         self.store.set_setting("cookies", &self.cookies.to_json())?;
         // Sending may have refreshed a token.
         self.save_tokens()?;
@@ -1101,9 +1288,15 @@ fn now() -> i64 {
 }
 
 /// Passes on a console message of a script.
-fn log(events: &UnboundedSender<Event>, tab: u64, level: String, args: &[Value]) {
+fn log(
+    events: &UnboundedSender<Event>,
+    tab: u64,
+    level: String,
+    args: &[Value],
+    secrets: &Secrets,
+) {
     let args: Vec<_> = args.iter().map(plain).collect();
-    let text = args.join(" ");
+    let text = secrets.mask(args.join(" "));
     let _ = events.unbounded_send(Event::Log { tab, level, text });
 }
 

@@ -11,7 +11,10 @@ struct App {
 
 impl App {
     fn open(dir: &Path) -> Self {
-        let (backend, events) = Backend::start(dir.join("h.db"));
+        let (backend, events) = Backend::start(
+            dir.join("h.db"),
+            Box::new(harkara_store::MemoryKey::default()),
+        );
         Self { backend, events }
     }
     async fn wait<T>(&mut self, mut pick: impl FnMut(&Event) -> Option<T>) -> T {
@@ -612,4 +615,92 @@ async fn collections_and_folders_can_be_edited() {
         seen,
         [("/mine", "Bearer c", "1"), ("/mine", "Bearer f", "1")]
     );
+}
+
+#[tokio::test]
+async fn a_collection_needs_permission_to_use_the_vault() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::SetSecret {
+        name: "key".into(),
+        secret: Some("top secret".into()),
+    });
+    let names = app
+        .wait(|e| {
+            if let Event::Vault(names) = e {
+                Some(names.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(names, ["key"]);
+    let script = json!([{"listen": "test", "script": {"exec": ["console.log('k', await pm.vault.get('key'))"]}}]);
+    let item = json!({"name": "R", "event": script, "request": format!("http://{host}/?k={{{{vault:key}}}}")});
+    app.backend.send(Command::Import(
+        json!({"info": {"name": "C", "schema": "v2.1.0"}, "item": [item]}).to_string(),
+    ));
+    let (collection, id) = app
+        .wait(|e| {
+            if let Event::Collections(c) = e {
+                Some((c[0].id.clone(), c[0].rows[0].id.clone()))
+            } else {
+                None
+            }
+        })
+        .await;
+    let send = || Command::Send {
+        tab: 1,
+        item_id: Some(id.clone()),
+        item: item.clone(),
+        environment: None,
+    };
+    app.backend.send(send());
+    let error = app
+        .wait(|e| {
+            if let Event::Sent { outcome, .. } = e {
+                Some(outcome.execution.request_error.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert!(error.unwrap().contains("vault"));
+    assert!(log.lock().unwrap().is_empty());
+    app.backend.send(Command::SaveSettings(
+        json!({"vaultCollections": [collection]}),
+    ));
+    app.backend.send(send());
+    let mut lines = vec![];
+    app.wait(|e| {
+        if let Event::Log { text, .. } = e {
+            lines.push(text.clone());
+        }
+        matches!(e, Event::History(_)).then_some(())
+    })
+    .await;
+    assert_eq!(log.lock().unwrap()[0].path, "/?k=top%20secret");
+    // Neither the script's message nor the request line shows it.
+    assert!(
+        lines.iter().any(|l| l.contains("k ••••"))
+            && lines.iter().any(|l| l.contains("GET http://")),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|l| l.contains("top")), "{lines:?}");
+    app.backend.send(Command::SetSecret {
+        name: "key".into(),
+        secret: None,
+    });
+    assert!(app
+        .wait(|e| if let Event::Vault(names) = e {
+            Some(names.clone())
+        } else {
+            None
+        })
+        .await
+        .is_empty());
+    drop(app);
+    let bytes = std::fs::read(dir.path().join("h.db")).unwrap();
+    assert!(!bytes.windows(10).any(|w| w == b"top secret"));
 }

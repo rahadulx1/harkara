@@ -1,12 +1,14 @@
 //! Dialogs: names, confirmations, import, saving, settings and search.
 
 use crate::{
+    action_button,
     app::{Content, Harkara},
     method_color,
     request::RequestTab,
     NextVariable, PreviousVariable,
 };
 use gpui_kit::{
+    assets::IconName,
     base::TestSupportExt,
     component::{
         button::{Button, ButtonVariants},
@@ -427,6 +429,103 @@ impl Harkara {
                     div()
                         .h(px(380.))
                         .child(Editor::new(&editor).disabled(true).h_full()),
+                )
+        });
+    }
+
+    pub(crate) fn open_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app = cx.entity();
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let secret = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Secret")
+                .masked(true)
+        });
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let this = app.read(cx);
+            let muted = cx.theme().muted_foreground;
+            let secrets = this.secrets.iter().enumerate().map(|(i, name)| {
+                let (app, removed) = (app.clone(), name.clone());
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().truncate().child(name.clone()))
+                    .child(
+                        action_button(("vault-remove", i), IconName::Trash, format!("Remove {name}"))
+                            .on_click(move |_, _, cx| {
+                                let name = removed.clone();
+                                app.read(cx).send(Command::SetSecret { name, secret: None });
+                            }),
+                    )
+            });
+            let allowed = this.settings["vaultCollections"].clone();
+            let collections = this.collections.iter().enumerate().map(|(i, c)| {
+                let (app, id) = (app.clone(), json!(c.id));
+                let list = allowed.as_array().cloned().unwrap_or_default();
+                Checkbox::new(("vault-collection", i))
+                    .label(c.name.clone())
+                    .checked(list.contains(&id))
+                    .on_click(move |on: &bool, _, cx| {
+                        let mut list = list.clone();
+                        list.retain(|c| *c != id);
+                        if *on {
+                            list.push(id.clone());
+                        }
+                        app.update(cx, |a, cx| a.change_setting("vaultCollections", json!(list), cx));
+                    })
+            });
+            let (app, name_input, secret_input) = (app.clone(), name.clone(), secret.clone());
+            let add = Button::new("vault-add").primary().label("Save").on_click(
+                move |_, window, cx| {
+                    let name = name_input.read(cx).value().trim().to_owned();
+                    let secret = secret_input.read(cx).value().to_string();
+                    if name.is_empty() || secret.is_empty() {
+                        return;
+                    }
+                    let secret = Some(secret.as_str().into());
+                    app.read(cx).send(Command::SetSecret { name, secret });
+                    for input in [&name_input, &secret_input] {
+                        input.update(cx, |s, cx| s.set_value("", window, cx));
+                    }
+                },
+            );
+            let field = |input: &Entity<InputState>, id: &'static str, label: &'static str| {
+                div().flex_1().child(Input::new(input).id(id).aria_label(label))
+            };
+            dialog
+                .title(title("Vault"))
+                .w(px(560.))
+                .child(
+                    div().text_sm().text_color(muted).child(
+                        "Secrets are encrypted, stay on this computer and are never exported. Use one with {{vault:name}}.",
+                    ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(field(&name, "vault-name", "Name"))
+                        .child(field(&secret, "vault-secret", "Secret"))
+                        .child(add),
+                )
+                .child(
+                    div()
+                        .id("vault-list")
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .children(secrets),
+                )
+                .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Collections that may use the vault"))
+                .child(
+                    div()
+                        .id("vault-collections")
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .children(collections),
                 )
         });
     }

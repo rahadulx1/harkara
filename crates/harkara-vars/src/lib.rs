@@ -85,6 +85,8 @@ impl Scope {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Variables {
     scopes: [Scope; 5],
+    /// Secrets for `{{vault:name}}`. `None` when the request may not use the vault.
+    pub vault: Option<Map<String, Value>>,
 }
 
 /// JavaScript's string conversion, which is what Postman substitutes.
@@ -149,9 +151,11 @@ impl Variables {
             }
             let name = &body[..end];
             out.push_str(&rest[..start]);
-            let value = self
-                .lookup(name)
-                .map(|(v, _)| js_string(v))
+            let secret = name.strip_prefix("vault:");
+            let secret = secret.and_then(|n| self.vault.as_ref()?.get(n));
+            let value = secret
+                .or_else(|| self.lookup(name).map(|(v, _)| v))
+                .map(js_string)
                 .or_else(|| dynamic::generate(name));
             match value {
                 Some(v) => {

@@ -336,3 +336,30 @@ async fn aws_signs_the_automatic_json_content_type() {
         .unwrap()
         .contains("SignedHeaders=host;"));
 }
+
+#[tokio::test]
+async fn vault_secrets_fill_requests_and_scripts_need_permission() {
+    let (h, log) = start().await;
+    let items = |code: &str| json!([{"name": "r", "event": [script("test", code)], "request": {"url": format!("http://{h}/{{{{vault:key}}}}")}}]);
+    let mut s = Session::default();
+    s.variables.vault = Some([("key".to_string(), json!("s3"))].into_iter().collect());
+    let read = "const v = await pm.vault.get('key'); pm.test('got ' + v, () => {}); await pm.vault.set('new', 'n'); pm.test('all ' + JSON.stringify(pm.variables.toObject()), () => {})";
+    let (r, _) = go(&mut s, items(read), RunOptions::default()).await;
+    assert!(
+        r.executions[0].script_errors[0].message.contains("vault"),
+        "{r:?}"
+    );
+    s.script_vault = true;
+    let (r, _) = go(&mut s, items(read), RunOptions::default()).await;
+    let names: Vec<_> = r.executions[0]
+        .assertions
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(names, ["got s3", "all {}"], "{r:?}");
+    assert_eq!(s.variables.vault.as_ref().unwrap()["new"], "n");
+    assert_eq!(paths(&log), ["/s3", "/s3"]);
+    s.variables.vault = None;
+    go(&mut s, items(""), RunOptions::default()).await;
+    assert!(!paths(&log)[2].contains("s3"));
+}

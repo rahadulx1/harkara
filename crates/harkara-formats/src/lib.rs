@@ -8,6 +8,7 @@ mod environment;
 mod import;
 mod postman;
 
+pub use curl::encode_component;
 pub use data::parse_data;
 pub use environment::Environment;
 pub use import::{import, Import};

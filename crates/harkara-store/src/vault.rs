@@ -68,6 +68,21 @@ pub struct Vault<'a> {
     key: RandomizedNonceKey,
 }
 
+impl Store {
+    /// Names of the secrets. They are readable without the key.
+    pub fn secret_names(&self) -> Result<Vec<String>> {
+        let mut q = self.db.prepare("SELECT name FROM vault ORDER BY name")?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn remove_secret(&mut self, name: &str) -> Result<()> {
+        self.db
+            .execute("DELETE FROM vault WHERE name = ?1", [name])?;
+        Ok(())
+    }
+}
+
 impl<'a> Vault<'a> {
     pub fn open(store: &'a mut Store, source: &dyn KeySource) -> Result<Self> {
         let key = source.key().map_err(StoreError::Vault)?;
@@ -111,18 +126,10 @@ impl<'a> Vault<'a> {
     }
 
     pub fn names(&self) -> Result<Vec<String>> {
-        let mut q = self
-            .store
-            .db
-            .prepare("SELECT name FROM vault ORDER BY name")?;
-        let rows = q.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        self.store.secret_names()
     }
 
     pub fn remove(&mut self, name: &str) -> Result<()> {
-        self.store
-            .db
-            .execute("DELETE FROM vault WHERE name = ?1", [name])?;
-        Ok(())
+        self.store.remove_secret(name)
     }
 }

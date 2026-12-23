@@ -39,6 +39,7 @@ impl<'a> Ui<'a> {
         let mut app = None;
         let launch = Launch {
             database: dir.join("h.db"),
+            keys: Box::new(harkara_store::MemoryKey::default()),
         };
         let window = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
             let view = cx.new(|cx| Harkara::new(launch, window, cx));
@@ -562,4 +563,25 @@ fn a_collection_has_its_own_auth_and_variables(cx: &mut TestAppContext) {
         log.lock().unwrap()[0].header("authorization"),
         Some("Bearer all")
     );
+}
+
+#[gpui_kit::test]
+fn secrets_can_be_added_to_the_vault(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.click("vault");
+    ui.fill("vault-name", "key");
+    ui.fill("vault-secret", "hidden");
+    ui.click("vault-add");
+    ui.wait_for("Remove key");
+    assert!(!ui.has("hidden"));
+    ui.press("escape");
+    ui.fill("url", "http://h/{{vault:key}}");
+    ui.wait_for("vault:key is in the vault");
+    ui.click("show-code");
+    ui.click("copy-code");
+    let text = ui
+        .act(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
+        .unwrap();
+    assert!(text.contains("vault:key") && !text.contains("hidden"), "{text}");
 }

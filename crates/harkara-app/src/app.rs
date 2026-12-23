@@ -29,7 +29,7 @@ use harkara_desk::{
     backend::{Backend, CollectionTree, Command, EnvironmentRow, Event, Ready},
     draft::{Draft, Row},
 };
-use harkara_store::{HistoryEntry, Named};
+use harkara_store::{HistoryEntry, KeySource, Named};
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
 
@@ -40,6 +40,8 @@ const CONSOLE_LINES: usize = 5000;
 
 pub struct Launch {
     pub database: PathBuf,
+    /// Where the key of the vault is kept.
+    pub keys: Box<dyn KeySource + Send>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -77,6 +79,8 @@ struct ConsoleLine {
 }
 
 pub struct Harkara {
+    /// Names of the secrets in the vault.
+    pub(crate) secrets: Vec<String>,
     /// The language chosen last in the code view.
     pub(crate) language: harkara_formats::code::Language,
     tab_scroll: ScrollHandle,
@@ -147,7 +151,7 @@ fn environment_table_rows(rows: &[EnvironmentRow]) -> Vec<Row> {
 
 impl Harkara {
     pub fn new(launch: Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (backend, mut events) = Backend::start(launch.database);
+        let (backend, mut events) = Backend::start(launch.database, launch.keys);
         cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = events.next().await {
                 // Handle everything that is waiting, so a burst causes one redraw.
@@ -174,6 +178,7 @@ impl Harkara {
             async {}
         });
         Self {
+            secrets: vec![],
             tab_scroll: ScrollHandle::new(),
             language: harkara_formats::code::Language::Curl,
             backend: Some(backend),
@@ -251,13 +256,6 @@ impl Harkara {
             }
             Event::Log { level, text, .. } => self.log(level, text),
             Event::Sent { tab, outcome } => {
-                for x in &outcome.execution.exchanges {
-                    let ms = x.timing.total.as_millis();
-                    self.log(
-                        "request".into(),
-                        format!("{} {} → {} ({ms} ms)", x.method, x.url, x.status),
-                    );
-                }
                 for e in &outcome.execution.script_errors {
                     self.log(
                         "error".into(),
@@ -270,6 +268,10 @@ impl Harkara {
                 if let Some(request) = self.request(tab) {
                     request.update(cx, |t, cx| t.show(outcome, window, cx));
                 }
+                self.ask_variables(cx);
+            }
+            Event::Vault(names) => {
+                self.secrets = names;
                 self.ask_variables(cx);
             }
             Event::OpenUrl(url) => cx.open_url(&url),
@@ -338,6 +340,7 @@ impl Harkara {
         self.environments = ready.environments;
         self.history = ready.history;
         self.settings = ready.settings;
+        self.secrets = ready.secrets;
         self.environment = self.settings["environment"].as_str().map(str::to_owned);
         self.environment = self
             .environment
@@ -1098,6 +1101,14 @@ impl Harkara {
                     .icon(IconName::Terminal)
                     .label("Console")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_console(cx))),
+            )
+            .child(
+                Button::new("vault")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::KeyRound)
+                    .label("Vault")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_vault(window, cx))),
             )
             .child(
                 Button::new("clear-cookies")

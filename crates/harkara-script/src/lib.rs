@@ -67,6 +67,13 @@ pub enum Event {
         method: String,
         args: Vec<Value>,
     },
+    /// `pm.vault`. Answer with [`Sandbox::respond_vault`].
+    Vault {
+        event_id: Value,
+        /// `get`, `set` or `unset`.
+        command: String,
+        args: Vec<Value>,
+    },
     SkipRequest,
     /// Always the last event.
     Done {
@@ -115,6 +122,10 @@ impl Sandbox {
 
     pub fn respond_cookies(&self, event_id: &Value, result: Result<Value, String>) {
         self.respond("execution.cookies.", event_id, result);
+    }
+
+    pub fn respond_vault(&self, event_id: &Value, result: Result<Value, String>) {
+        self.respond("execution.vault.", event_id, result);
     }
 
     fn respond(&self, event: &'static str, event_id: &Value, result: Result<Value, String>) {

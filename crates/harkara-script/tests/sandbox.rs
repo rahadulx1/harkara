@@ -48,6 +48,7 @@ async fn run_with(
             Event::Cookies { event_id, .. } => {
                 sandbox.respond_cookies(&event_id, Err("denied".into()))
             }
+            Event::Vault { event_id, .. } => sandbox.respond_vault(&event_id, Err("denied".into())),
             Event::SkipRequest => run.skipped = true,
             Event::Done { error, execution } => {
                 run.done_error = error;

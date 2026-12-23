@@ -311,7 +311,7 @@ impl Builder {
     }
 }
 
-pub(crate) fn encode_component(s: &str) -> String {
+pub fn encode_component(s: &str) -> String {
     // `+` would be read as a space by form decoders.
     let escape = |c: char| match c {
         '&' | '=' | '+' | '?' | '/' | ':' | ';' | ',' | '@' | '$' => format!("%{:02X}", c as u32),

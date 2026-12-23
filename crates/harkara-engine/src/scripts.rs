@@ -188,6 +188,15 @@ async fn run_script(
             }) => {
                 sandbox.respond_cookies(&event_id, cookie_call(&session.cookies, &method, &args));
             }
+            Some(Event::Vault {
+                event_id,
+                command,
+                args,
+            }) => {
+                let vault = session.variables.vault.as_mut();
+                let vault = vault.filter(|_| session.script_vault);
+                sandbox.respond_vault(&event_id, vault_call(vault, &command, &args));
+            }
             Some(Event::SkipRequest) => phase.skip = true,
             Some(Event::Done { error, execution }) => {
                 if let Some(e) = error {
@@ -234,6 +243,28 @@ async fn script_request(
         .await
         .map_err(|e| e.to_string())?;
     Ok(response_json(&response))
+}
+
+fn vault_call(
+    vault: Option<&mut serde_json::Map<String, Value>>,
+    command: &str,
+    args: &[Value],
+) -> Result<Value, String> {
+    let vault = vault.ok_or("this collection has no permission to use the vault")?;
+    let name = args.first().and_then(Value::as_str);
+    let name = name.ok_or("pm.vault needs the name of a secret")?;
+    Ok(match command {
+        "get" => vault.get(name).cloned().unwrap_or_default(),
+        "set" => {
+            let value = args.get(1).cloned().unwrap_or_default();
+            vault.insert(name.into(), value);
+            Value::Null
+        }
+        _ => {
+            vault.remove(name);
+            Value::Null
+        }
+    })
 }
 
 /// The `tough-cookie` store methods the sandbox calls.

@@ -653,6 +653,7 @@ impl RequestTab {
         let scope = self.variables.borrow();
         let scope = scope
             .iter()
+            .filter(|v| v.scope != "vault")
             .map(|v| (v.name.clone(), json!(v.value)))
             .collect();
         *values.scope_mut(ScopeKind::Environment) = Scope::from_object(scope);
@@ -778,6 +779,10 @@ impl RequestTab {
             .map(|name| {
                 let found = variables.iter().find(|v| v.name == name);
                 let (text, color) = match found {
+                    Some(v) if v.scope == "vault" => {
+                        (format!("{name} is in the vault"), theme.muted_foreground)
+                    }
+                    Some(v) if v.secret => (format!("{name} = ••••"), theme.muted_foreground),
                     Some(v) => (format!("{name} = {}", v.value), theme.muted_foreground),
                     None if name.starts_with('$') => {
                         (format!("{name} is generated"), theme.muted_foreground)

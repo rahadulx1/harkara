@@ -482,6 +482,11 @@ impl Vm {
                 method: text(arg(3)),
                 args: arg(4).as_array().cloned().unwrap_or_default(),
             },
+            "execution.vault." => Event::Vault {
+                event_id: arg(1),
+                command: text(arg(2)),
+                args: vec![arg(3), arg(4)],
+            },
             "execution.skipRequest." => Event::SkipRequest,
             "execution.result." => {
                 let error = Some(arg(1)).filter(|e| !e.is_null());
@@ -492,7 +497,7 @@ impl Vm {
                 return Ok(true);
             }
             // Without an answer the script would wait forever.
-            "execution.vault." | "execution.datasets." | "execution.datasets.stream." => {
+            "execution.datasets." | "execution.datasets.stream." => {
                 let error =
                     json!({"name": "Error", "message": "this feature is not available yet"});
                 self.send(&name, vec![arg(1), error])?;
@@ -508,7 +513,10 @@ impl Vm {
             }
             _ => return Ok(false),
         };
-        if matches!(event, Event::Request { .. } | Event::Cookies { .. }) {
+        if matches!(
+            event,
+            Event::Request { .. } | Event::Cookies { .. } | Event::Vault { .. }
+        ) {
             self.shared.unanswered.set(self.shared.unanswered.get() + 1);
         }
         let _ = events.send(event);

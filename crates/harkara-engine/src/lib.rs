@@ -25,6 +25,8 @@ pub struct Session {
     pub settings: Settings,
     /// OAuth 2.0 tokens for requests that do not hold one themselves.
     pub tokens: Arc<oauth2::Tokens>,
+    /// Whether scripts may use `pm.vault`.
+    pub script_vault: bool,
     pub(crate) sandbox: Option<Sandbox>,
 }
 
@@ -36,6 +38,7 @@ impl Default for Session {
             variables: Variables::default(),
             settings: Settings::default(),
             tokens: Arc::default(),
+            script_vault: false,
             sandbox: None,
         }
     }
