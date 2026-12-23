@@ -39,6 +39,13 @@ example in a Git repository. This is experimental.
 `run` follows Newman: the same exit codes and mostly the same options. Collections may be Postman v2.0 or v2.1,
 OpenAPI, Insomnia, HAR or WSDL files. `docs/examples/github-actions.yml` shows a CI setup.
 
+## Packages in scripts
+
+`pm.require('npm:dayjs@1.11.13')` and `pm.require('jsr:@std/encoding@1.0.5')` load a package from the public registry the
+first time and from this computer afterwards. Without a version, the one that is current at first use stays in use.
+Packages that need Node modules such as `fs` or `crypto` do not work. `HARKARA_NPM_REGISTRY` and
+`HARKARA_JSR_REGISTRY` choose other registries; logins are not supported.
+
 ## Where data is kept
 
 | System | Folder |
@@ -67,6 +74,7 @@ scripts/check-layers.sh                                   # only harkara-app may
 | `harkara-auth` | Request signing |
 | `harkara-http` | HTTP client, cookies, TLS |
 | `harkara-script` | Postman's script sandbox in QuickJS |
+| `harkara-packages` | npm and JSR packages for `pm.require` |
 | `harkara-engine` | Sending, running, OAuth 2.0, load tests |
 | `harkara-store` | SQLite and the vault |
 | `harkara-protocols` | WebSocket, Socket.IO, MQTT and gRPC |

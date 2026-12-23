@@ -5,8 +5,11 @@
 //! have no file, process or network access: requests and cookies are handed to the caller as
 //! [`Event`]s, and the caller decides how to answer.
 
+mod convert;
 pub mod flatted;
 mod vm;
+
+pub use convert::Converter;
 
 use serde_json::Value;
 use std::{
@@ -45,6 +48,9 @@ pub struct Execution {
     pub timeout: Option<Duration>,
     /// Response bodies. JSON refers to one as [`body_stream`].
     pub bodies: Vec<SharedBody>,
+    /// Packages for `pm.require`, as `{name: {data} or {error}}`. Without any, there is no
+    /// `pm.require`.
+    pub packages: Option<Value>,
 }
 
 /// The `stream` of a response whose body is handed over separately, without a detour through JSON.

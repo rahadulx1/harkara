@@ -101,7 +101,7 @@ fn a_change_goes_to_the_other_side() {
     );
     put(c.dir.path(), "sub/new.request.yaml", REQUEST);
     let done = c.sync();
-    assert_eq!(done.changed, [b.clone()]);
+    assert_eq!(done.changed, std::slice::from_ref(&b));
     assert_eq!(done.written, 1);
     assert!(c.file("a.request.yaml").contains("url: http://mine\n"));
     assert!(

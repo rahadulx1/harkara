@@ -338,6 +338,27 @@ async fn aws_signs_the_automatic_json_content_type() {
 }
 
 #[tokio::test]
+async fn scripts_load_packages() {
+    let (h, _) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    // A package that was loaded before needs no network.
+    std::fs::write(dir.path().join("npm+p@1.0.0!.js"), "module.exports = 'P'").unwrap();
+    let registries = harkara_packages::Registries {
+        npm: "http://127.0.0.1:9".into(),
+        jsr: "http://127.0.0.1:9".into(),
+    };
+    let mut s = Session::default();
+    s.packages = Some(harkara_packages::Packages::new(dir.path(), registries));
+    let code = "pm.test(pm.require('npm:p@1.0.0'), () => {}); pm.require('npm:q@1.0.0')";
+    let items =
+        json!([{"name": "r", "event": [script("test", code)], "request": format!("http://{h}/")}]);
+    let (r, _) = go(&mut s, items, RunOptions::default()).await;
+    let e = &r.executions[0];
+    assert_eq!(e.assertions[0].name, "P", "{r:?}");
+    assert!(e.script_errors[0].message.contains("package q"), "{r:?}");
+}
+
+#[tokio::test]
 async fn vault_secrets_fill_requests_and_scripts_need_permission() {
     let (h, log) = start().await;
     let items = |code: &str| json!([{"name": "r", "event": [script("test", code)], "request": {"url": format!("http://{h}/{{{{vault:key}}}}")}}]);

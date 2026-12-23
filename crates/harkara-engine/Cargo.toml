@@ -13,6 +13,7 @@ hdrhistogram = { version = "7", default-features = false }
 harkara-auth = { version = "0.1.0", path = "../harkara-auth" }
 harkara-http = { version = "0.1.0", path = "../harkara-http" }
 harkara-model.workspace = true
+harkara-packages = { version = "0.1.0", path = "../harkara-packages" }
 harkara-script = { version = "0.1.0", path = "../harkara-script" }
 harkara-vars.workspace = true
 serde_json.workspace = true

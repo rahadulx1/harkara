@@ -1240,7 +1240,7 @@ async fn a_folder_is_opened_watched_and_written() {
     let mut app = App::open(dir.path());
     app.wait(|e| match e {
         Event::Changed { item, .. } => {
-            Some(assert_eq!(item["request"]["url"]["raw"], "http://four"))
+            (item["request"]["url"]["raw"] == "http://four").then_some(())
         }
         _ => None,
     })
@@ -1306,9 +1306,33 @@ async fn a_conflict_is_shown_and_settled() {
     });
     app.wait(|e| match e {
         Event::Changed { item, .. } => {
-            Some(assert_eq!(item["request"]["url"]["raw"], "http://theirs"))
+            (item["request"]["url"]["raw"] == "http://theirs").then_some(())
         }
         _ => None,
     })
     .await;
+}
+
+#[tokio::test]
+async fn scripts_load_packages_next_to_the_database() {
+    let (host, _) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("packages")).unwrap();
+    let file = dir.path().join("packages/npm+p@1.0.0!.js");
+    std::fs::write(file, "module.exports = 'packed'").unwrap();
+    let mut app = App::open(dir.path());
+    let code = "console.log(pm.require('npm:p@1.0.0'))";
+    app.backend.send(Command::Send {
+        tab: 1,
+        item_id: None,
+        item: json!({"name": "r", "event": [{"listen": "test", "script": {"exec": [code]}}], "request": {"url": format!("http://{host}/")}}),
+        environment: None,
+    });
+    let text = app
+        .wait(|e| match e {
+            Event::Log { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(text, "packed");
 }

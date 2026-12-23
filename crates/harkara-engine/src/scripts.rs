@@ -141,6 +141,26 @@ async fn run_script(
     phase: &mut Phase,
     emit: &mut (dyn FnMut(RunEvent) + Send),
 ) -> Value {
+    let packages = match &session.packages {
+        Some(packages) => {
+            let lines = &script.event["script"]["exec"];
+            let code = match lines.as_array() {
+                Some(l) => l
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                None => lines.as_str().unwrap_or_default().to_owned(),
+            };
+            let names = harkara_packages::specifiers(&code);
+            Some(
+                packages
+                    .resolve(&names, &session.client, &session.settings.connection())
+                    .await,
+            )
+        }
+        None => None,
+    };
     let sandbox = session.sandbox();
     let mut events = sandbox.execute(harkara_script::Execution {
         id: uuid::Uuid::new_v4().to_string(),
@@ -151,6 +171,7 @@ async fn run_script(
         legacy: json!({"_itemId": item.id, "_itemName": item.name, "_itemPath": item.path, "_eventItemName": owner}),
         timeout: session.settings.script_timeout,
         bodies: bodies.to_vec(),
+        packages,
     });
     let fail = |phase: &mut Phase, error: &Value, emit: &mut (dyn FnMut(RunEvent) + Send)| {
         let text = |k: &str, default: &str| error[k].as_str().unwrap_or(default).to_owned();

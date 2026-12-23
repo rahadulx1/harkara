@@ -143,6 +143,7 @@ pub const SNIPPETS: &[ScriptWord] = &[
 
 const SCRIPT_API: &[ScriptWord] = &[
     word("pm.test(\"\", function () {\n    \n});"),
+    word("pm.require(\"npm:\")"),
     word("pm.expect()"),
     word("pm.response.json()"),
     word("pm.response.text()"),

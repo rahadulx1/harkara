@@ -2,5 +2,9 @@
   "name": "harkara-conformance",
   "private": true,
   "description": "Runs the corpus in Newman as the reference implementation",
-  "dependencies": { "newman": "6.2.3", "postman-sandbox": "6.9.0" }
+  "dependencies": {
+    "newman": "6.2.3",
+    "postman-sandbox": "6.9.0",
+    "sucrase": "3.35.1"
+  }
 }

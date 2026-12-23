@@ -1,0 +1,20 @@
+[package]
+name = "harkara-packages"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+flate2 = "1.1.11"
+harkara-http = { version = "0.1.0", path = "../harkara-http" }
+harkara-script = { version = "0.1.0", path = "../harkara-script" }
+node-semver = "2.2.0"
+serde_json.workspace = true
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+tar = { version = "0.4.47", default-features = false }
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

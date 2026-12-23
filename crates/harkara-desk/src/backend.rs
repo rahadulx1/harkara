@@ -5,7 +5,10 @@ use crate::document::{pretty_json, Document};
 use crate::folders::{self, Link, Side};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
-use harkara_engine::{items, oauth2, run, send_item, Item, RunEvent, RunOptions, Sandbox, Session};
+use harkara_engine::{
+    items, oauth2, run, send_item, Item, Packages, Registries, RunEvent, RunOptions, Sandbox,
+    Session,
+};
 use harkara_formats::{encode_component, export_v21, import, is_disabled, parse_data, v3, Report};
 use harkara_http::{Client, ClientCert, CookieJar, Response};
 use harkara_model::{Auth, Collection, Fields, Node};
@@ -535,6 +538,7 @@ struct Worker {
     idle: Vec<Session>,
     /// Starting one takes a moment, so the next one is always ready.
     spare: Sandbox,
+    packages: Packages,
     running: HashMap<u64, oneshot::Sender<()>>,
     channels: HashMap<
         u64,
@@ -576,6 +580,7 @@ impl Worker {
             logins: HashMap::new(),
             idle: vec![],
             spare: Session::warm_sandbox(),
+            packages: Packages::new(&path.with_file_name("packages"), Registries::from_env()),
             running: HashMap::new(),
             channels: HashMap::new(),
             store,
@@ -1664,6 +1669,7 @@ impl Worker {
         };
         session.settings = settings;
         session.tokens = self.tokens.clone();
+        session.packages = Some(self.packages.clone());
         session.variables = Default::default();
         for (kind, scope) in SCOPES.into_iter().zip(scopes) {
             *session.variables.scope_mut(kind) = scope.clone();

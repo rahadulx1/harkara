@@ -27,6 +27,7 @@ async fn run_with(
         legacy: json!({"_itemId": "i", "_itemName": "My request"}),
         timeout: timeout.map(Duration::from_millis),
         bodies: vec![],
+        packages: None,
     });
     let mut run = Run::default();
     while let Some(e) = events.recv().await {

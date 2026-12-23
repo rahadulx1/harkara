@@ -8,6 +8,7 @@ mod runner;
 mod scripts;
 
 pub use build::{build, local_files, resolve, BuildError, Settings};
+pub use harkara_packages::{Packages, Registries};
 pub use harkara_script::{Assertion, Sandbox};
 pub use prepare::{items, Item, SelectError};
 pub use runner::{run, send_item, Execution, RunEvent, RunOptions, RunSummary, ScriptError};
@@ -31,6 +32,8 @@ pub struct Session {
     pub cookie_domains: Option<Vec<String>>,
     /// Whether scripts may use `pm.vault`.
     pub script_vault: bool,
+    /// Where `pm.require` finds packages. `None` turns it off.
+    pub packages: Option<Packages>,
     pub(crate) sandbox: Option<Sandbox>,
 }
 
@@ -45,6 +48,7 @@ impl Default for Session {
             token_owner: String::new(),
             cookie_domains: None,
             script_vault: false,
+            packages: None,
             sandbox: None,
         }
     }

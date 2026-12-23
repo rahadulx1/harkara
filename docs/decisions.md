@@ -55,6 +55,15 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - Environments of a repository are imported once and not kept in step. Links inside a folder are ignored.
 - An open tab of a collection or folder does not notice when its auth or scripts change on disk.
 
+## Packages for `pm.require`
+
+- The sandbox takes finished CommonJS scripts, so a package and the files it uses become one script. Sucrase 3.35.1, itself in QuickJS, converts ES modules.
+- Names are read from the text of the script before it starts, as in Postman. A name that is put together at run time is not found.
+- Dependencies get the version that npm would choose on the day of the first use, and the finished script is kept. Another computer may get newer dependencies.
+- Checksums of the registry are compared. Install scripts never run. TLS is always verified and client certificates are not sent.
+- A package sees its own `globalThis`, and no `pm`.
+- Values that an ES module changes later, and `import` cycles, follow the rules of CommonJS.
+
 ## Connection tabs
 
 - WebSocket, Socket.IO, MQTT and gRPC open in tabs of their own. They are kept with the open tabs, not in collections, because the v2.1 format has no place for them. An MQTT password typed there is stored as plain text in the local database.
@@ -120,8 +129,7 @@ times have not been measured.
 
 ## Not built yet
 
-- Phase 6: capture proxy. Mock server, load tests and documentation have no window.
-- Phase 7: WebSocket, Socket.IO, HTTP/3, GraphQL explorer.
-- Phase 8: `pm.require`.
+- Phase 6: Mock server, capture proxy, load tests and documentation have no window.
+- Phase 7: HTTP/3, GraphQL explorer.
 - Release: installers, signing, updates, crash reports, benchmarks in CI.
-- Window: drag and drop, multiple selection, cookie manager, side-by-side layout.
+- Window: drag and drop, multiple selection, side-by-side layout.

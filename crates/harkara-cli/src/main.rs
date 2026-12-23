@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use harkara_engine::{
     items,
     load::{run_load, LoadOptions, Profile},
-    run, send_item, RunEvent, RunOptions, Session,
+    run, send_item, Packages, Registries, RunEvent, RunOptions, Session,
 };
 use harkara_formats::{docs, v3};
 use harkara_http::{ClientCert, EventSink};
@@ -376,6 +376,8 @@ async fn main() -> ExitCode {
 
 fn session(c: &Common) -> Result<Session, String> {
     let mut session = Session::default();
+    session.packages =
+        data_folder().map(|d| Packages::new(&d.join("packages"), Registries::from_env()));
     *session.variables.scope_mut(ScopeKind::Environment) =
         input::scope(c.environment.as_deref(), &c.env_var)?;
     *session.variables.scope_mut(ScopeKind::Global) =
@@ -758,6 +760,7 @@ async fn load(a: LoadArgs) -> Result<bool, String> {
         let mut s = Session::sharing(first.client.clone(), Default::default());
         s.settings = first.settings.clone();
         s.variables = first.variables.clone();
+        s.packages = first.packages.clone();
         s
     };
     let r = run_load(&collection, &options, new).await?;
@@ -821,10 +824,10 @@ async fn mock(a: MockArgs) -> Result<bool, String> {
     Ok(true)
 }
 
-/// `ca` in the data folder of the user, unless `HARKARA_DATA` replaces that folder.
-fn authority_folder() -> Result<PathBuf, String> {
+/// The data folder of the user, unless `HARKARA_DATA` replaces it.
+fn data_folder() -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
-    let folder = match (var("HARKARA_DATA"), std::env::consts::OS) {
+    match (var("HARKARA_DATA"), std::env::consts::OS) {
         (Some(d), _) => Some(PathBuf::from(d)),
         (None, "macos") => {
             var("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/Harkara"))
@@ -834,8 +837,11 @@ fn authority_folder() -> Result<PathBuf, String> {
             .map(PathBuf::from)
             .or_else(|| var("HOME").map(|h| PathBuf::from(h).join(".local/share")))
             .map(|d| d.join("harkara")),
-    };
-    Ok(folder
+    }
+}
+
+fn authority_folder() -> Result<PathBuf, String> {
+    Ok(data_folder()
         .ok_or("use --ca-dir to choose a folder for the certificate")?
         .join("ca"))
 }

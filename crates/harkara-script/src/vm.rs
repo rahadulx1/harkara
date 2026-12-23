@@ -131,7 +131,7 @@ pub(crate) fn serve(inbox: Receiver<Command>, options: SandboxOptions) {
     }
 }
 
-fn eval<'js, T: rquickjs::FromJs<'js>>(
+pub(crate) fn eval<'js, T: rquickjs::FromJs<'js>>(
     ctx: &Ctx<'js>,
     source: &str,
     name: &str,
@@ -462,6 +462,9 @@ impl Vm {
         let mut options = json!({"cursor": cursor, "legacy": execution.legacy});
         if let Some(t) = execution.timeout {
             options["timeout"] = (t.as_millis() as u64).into();
+        }
+        if let Some(packages) = &execution.packages {
+            options["resolvedPackages"] = packages.clone();
         }
         let args = vec![
             id.as_str().into(),
