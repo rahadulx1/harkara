@@ -310,3 +310,29 @@ async fn aws_signs_file_bodies() {
         Some("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
     );
 }
+
+/// Postman adds the type of JSON bodies before signing and that of other bodies after it.
+#[tokio::test]
+async fn aws_signs_the_automatic_json_content_type() {
+    let (h, log) = start().await;
+    let auth = Auth::new("awsv4", &[("accessKey", "a"), ("secretKey", "s")]).to_value();
+    let r = |language: &str| {
+        json!({"name": "r", "request": {"method": "POST", "url": format!("http://{h}/"), "auth": auth,
+        "body": {"mode": "raw", "raw": "{}", "options": {"raw": {"language": language}}}}})
+    };
+    go(
+        &mut Session::default(),
+        json!([r("json"), r("xml")]),
+        RunOptions::default(),
+    )
+    .await;
+    let log = log.lock().unwrap();
+    assert!(log[0]
+        .header("authorization")
+        .unwrap()
+        .contains("SignedHeaders=content-type;host;"));
+    assert!(log[1]
+        .header("authorization")
+        .unwrap()
+        .contains("SignedHeaders=host;"));
+}

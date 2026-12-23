@@ -98,9 +98,28 @@ pub fn build(
     };
 
     let raw_url = behavior["disableUrlEncoding"] == true;
-    let mut own = headers.len();
+    let disabled = |name: &str| {
+        let list = behavior["disabledSystemHeaders"].as_object();
+        list.is_some_and(|l| {
+            l.iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case(name) && v == true)
+        })
+    };
+    // Postman adds the type of JSON bodies before signing, so signatures may cover it.
+    if let (
+        Some(kind),
+        Some(Body {
+            mode: BodyMode::Raw(_),
+            language: Some(l),
+            ..
+        }),
+    ) = (&body_type, &typed.body)
+    {
+        if l == "json" && content_type.is_none() && !disabled("content-type") {
+            headers.push(KeyValue::new("Content-Type", kind));
+        }
+    }
     if let Some(auth) = auth {
-        let before = headers.clone();
         if let (
             Payload::Segments(_),
             Some(Body {
@@ -138,11 +157,6 @@ pub fn build(
         sign(auth, &mut signable)?;
         let signed: Option<Vec<KeyValue>> = signable.form;
         (typed.url, headers) = (signable.url, signable.headers);
-        own = before
-            .iter()
-            .zip(&headers)
-            .take_while(|(a, b)| a == b)
-            .count();
         if signed != form {
             let pairs = signed.unwrap_or_default();
             payload =
@@ -151,13 +165,6 @@ pub fn build(
     }
 
     let url = typed.url.to_wire(raw_url);
-    let disabled = |name: &str| {
-        let list = behavior["disabledSystemHeaders"].as_object();
-        list.is_some_and(|l| {
-            l.iter()
-                .any(|(k, v)| k.eq_ignore_ascii_case(name) && v == true)
-        })
-    };
     let length = payload.len();
     let sends_length =
         !payload.is_empty() || !METHODS_WITHOUT_BODY.contains(&typed.method.as_str());
@@ -172,9 +179,13 @@ pub fn build(
         }) => (None, body_type),
         _ => (body_type, None),
     };
-    if let Some(t) = early.filter(|_| content_type.is_none() && !disabled("content-type")) {
-        // Before the headers that signing added.
-        headers.insert(own, KeyValue::new("Content-Type", t));
+    if let Some(t) = early.filter(|_| !disabled("content-type")) {
+        if !headers
+            .iter()
+            .any(|h| h.key.eq_ignore_ascii_case("content-type"))
+        {
+            headers.push(KeyValue::new("Content-Type", t));
+        }
     }
     let mut add = |name: &str, value: String| {
         if !disabled(name) && !headers.iter().any(|h| h.key.eq_ignore_ascii_case(name)) {
