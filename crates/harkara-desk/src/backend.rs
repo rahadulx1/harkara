@@ -1,0 +1,851 @@
+//! Owns the database and sends requests, so the window never waits for either.
+
+use crate::document::{pretty_json, Document};
+use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
+use harkara_engine::{items, send_item, Execution, RunEvent, Session};
+use harkara_formats::{export_v21, import_collection, Report};
+use harkara_http::{Client, CookieJar, Response};
+use harkara_model::{Collection, Fields, Node};
+use harkara_store::{empty_environment, HistoryEntry, Place, SearchHit, Store, TreeRow};
+use harkara_vars::{Scope, ScopeKind};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{mpsc, Arc},
+    thread::JoinHandle,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::oneshot;
+
+/// History is limited to this many entries and this age.
+const HISTORY_ENTRIES: usize = 2000;
+const HISTORY_SECONDS: i64 = 90 * 24 * 3600;
+const HISTORY_SHOWN: usize = 500;
+const SEARCH_RESULTS: usize = 100;
+
+#[derive(Debug, Clone)]
+pub enum Command {
+    /// Text of a collection or environment file.
+    Import(String),
+    Export {
+        collection: String,
+        path: PathBuf,
+    },
+    ExportEnvironment {
+        id: String,
+        path: PathBuf,
+    },
+    Open(String),
+    Save {
+        item_id: String,
+        item: Value,
+    },
+    /// Adds a request or folder. Without `folder` it goes to the end of the collection.
+    Add {
+        collection: String,
+        folder: Option<String>,
+        item: Value,
+        tab: Option<u64>,
+    },
+    AddCollection(String),
+    Rename {
+        id: String,
+        name: String,
+    },
+    Duplicate(String),
+    Delete(String),
+    Move {
+        id: String,
+        before: String,
+    },
+    RenameCollection {
+        id: String,
+        name: String,
+    },
+    DeleteCollection(String),
+    Search(String),
+    Send {
+        tab: u64,
+        item_id: Option<String>,
+        item: Value,
+        environment: Option<String>,
+    },
+    Cancel(u64),
+    /// Asks for the variables a tab can use.
+    Variables {
+        tab: u64,
+        item_id: Option<String>,
+        environment: Option<String>,
+    },
+    /// Replaces the saved tabs.
+    SaveTabs(Vec<Value>),
+    AddEnvironment(String),
+    OpenEnvironment(String),
+    SaveEnvironment {
+        id: String,
+        name: String,
+        rows: Vec<EnvironmentRow>,
+    },
+    DeleteEnvironment(String),
+    ClearHistory,
+    ClearCookies,
+    /// Window settings, stored as given. Known keys also configure requests.
+    SaveSettings(Value),
+}
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    Ready(Ready),
+    Collections(Vec<CollectionTree>),
+    Environments(Vec<harkara_store::Named>),
+    History(Vec<HistoryEntry>),
+    Imported {
+        name: String,
+        report: Report,
+    },
+    Opened {
+        item_id: String,
+        item: Value,
+    },
+    /// The request of a tab was stored as a new item.
+    Added {
+        tab: u64,
+        item_id: String,
+    },
+    Found {
+        text: String,
+        hits: Vec<SearchHit>,
+    },
+    Log {
+        tab: u64,
+        level: String,
+        text: String,
+    },
+    Sent {
+        tab: u64,
+        outcome: Arc<Outcome>,
+    },
+    Variables {
+        tab: u64,
+        variables: Vec<Variable>,
+    },
+    EnvironmentOpened {
+        id: String,
+        name: String,
+        rows: Vec<EnvironmentRow>,
+    },
+    Notice {
+        error: bool,
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Ready {
+    pub collections: Vec<CollectionTree>,
+    pub environments: Vec<harkara_store::Named>,
+    pub history: Vec<HistoryEntry>,
+    pub tabs: Vec<Value>,
+    pub settings: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct CollectionTree {
+    pub id: String,
+    pub name: String,
+    pub rows: Arc<[TreeRow]>,
+}
+
+/// A variable and the value it has for a request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variable {
+    pub name: String,
+    pub value: String,
+    pub scope: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnvironmentRow {
+    pub key: String,
+    /// Exported with the environment.
+    pub shared: Value,
+    /// Only on this machine; wins over `shared`.
+    pub local: Option<Value>,
+    pub secret: bool,
+    pub enabled: bool,
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub execution: Execution,
+    pub response: Option<Arc<Response>>,
+    /// Indented JSON.
+    pub pretty: Option<Arc<Document>>,
+    pub raw: Option<Arc<Document>>,
+}
+
+enum Message {
+    User(Command),
+    Done(Box<Finished>),
+    Quit,
+}
+
+struct Finished {
+    tab: u64,
+    collection: Option<String>,
+    environment: Option<String>,
+    /// Scopes as they were before the request, to find out what scripts changed.
+    before: [Scope; 3],
+    session: Session,
+    history: HistoryEntry,
+    outcome: Outcome,
+}
+
+const SCOPES: [ScopeKind; 3] = [
+    ScopeKind::Environment,
+    ScopeKind::Collection,
+    ScopeKind::Global,
+];
+
+/// Dropping it saves everything and stops the thread.
+pub struct Backend {
+    messages: mpsc::Sender<Message>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Backend {
+    pub fn start(database: PathBuf) -> (Self, UnboundedReceiver<Event>) {
+        let (events, receiver) = unbounded();
+        let (messages, inbox) = mpsc::channel();
+        let own = messages.clone();
+        let thread =
+            std::thread::spawn(move || match Worker::new(&database, own, events.clone()) {
+                Ok(worker) => worker.run(inbox),
+                Err(e) => {
+                    let text = format!("could not open {}: {e}", database.display());
+                    let _ = events.unbounded_send(Event::Notice { error: true, text });
+                }
+            });
+        let backend = Self {
+            messages,
+            thread: Some(thread),
+        };
+        (backend, receiver)
+    }
+
+    pub fn send(&self, command: Command) {
+        let _ = self.messages.send(Message::User(command));
+    }
+}
+
+impl Drop for Backend {
+    fn drop(&mut self) {
+        let _ = self.messages.send(Message::Quit);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+type Failure = Box<dyn std::error::Error + Send + Sync>;
+
+struct Worker {
+    store: Store,
+    workspace: String,
+    events: UnboundedSender<Event>,
+    messages: mpsc::Sender<Message>,
+    runtime: tokio::runtime::Runtime,
+    client: Client,
+    cookies: Arc<CookieJar>,
+    settings: harkara_engine::Settings,
+    /// Sessions that wait for the next request, because a script sandbox is slow to start.
+    idle: Vec<Session>,
+    running: HashMap<u64, oneshot::Sender<()>>,
+}
+
+impl Worker {
+    fn new(
+        path: &std::path::Path,
+        messages: mpsc::Sender<Message>,
+        events: UnboundedSender<Event>,
+    ) -> Result<Self, Failure> {
+        let mut store = Store::open(path)?;
+        let workspace = store.workspaces()?.remove(0).id;
+        store.prune_history(HISTORY_ENTRIES, now() - HISTORY_SECONDS)?;
+        let cookies = store
+            .setting("cookies")?
+            .and_then(|c| CookieJar::from_json(&c))
+            .unwrap_or_default();
+        let app = store.setting("app")?.unwrap_or_else(|| json!({}));
+        let worker = Self {
+            settings: engine_settings(&app),
+            runtime: tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()?,
+            client: Client::new(),
+            cookies: Arc::new(cookies),
+            idle: vec![],
+            running: HashMap::new(),
+            store,
+            workspace,
+            messages,
+            events,
+        };
+        worker.emit(Event::Ready(Ready {
+            collections: worker.trees()?,
+            environments: worker.store.environments(&worker.workspace)?,
+            history: worker.store.history(&worker.workspace, HISTORY_SHOWN)?,
+            tabs: worker.store.tabs(&worker.workspace)?,
+            settings: app,
+        }));
+        Ok(worker)
+    }
+
+    fn emit(&self, event: Event) {
+        let _ = self.events.unbounded_send(event);
+    }
+
+    fn notice(&self, error: bool, text: impl Into<String>) {
+        self.emit(Event::Notice {
+            error,
+            text: text.into(),
+        });
+    }
+
+    fn run(mut self, inbox: mpsc::Receiver<Message>) {
+        while let Ok(message) = inbox.recv() {
+            let result = match message {
+                Message::User(command) => self.command(command),
+                Message::Done(finished) => self.finish(*finished),
+                Message::Quit => break,
+            };
+            if let Err(e) = result {
+                self.notice(true, e.to_string());
+            }
+        }
+        self.runtime.shutdown_background();
+    }
+
+    fn trees(&self) -> Result<Vec<CollectionTree>, Failure> {
+        let collections = self.store.collections(&self.workspace)?;
+        let tree = |c: harkara_store::Named| {
+            Ok(CollectionTree {
+                rows: self.store.tree(&c.id)?.into(),
+                id: c.id,
+                name: c.name,
+            })
+        };
+        collections.into_iter().map(tree).collect()
+    }
+
+    fn show_collections(&self) -> Result<(), Failure> {
+        self.emit(Event::Collections(self.trees()?));
+        Ok(())
+    }
+
+    fn show_environments(&self) -> Result<(), Failure> {
+        let list = self.store.environments(&self.workspace)?;
+        self.emit(Event::Environments(list));
+        Ok(())
+    }
+
+    fn command(&mut self, command: Command) -> Result<(), Failure> {
+        match command {
+            Command::Import(text) => {
+                self.import(&text)
+                    .map_err(|e| format!("could not import: {e}"))?;
+            }
+            Command::Export { collection, path } => {
+                let value = export_v21(&self.store.collection(&collection)?);
+                self.write(&path, &value)?;
+            }
+            Command::ExportEnvironment { id, path } => {
+                let environment = self.store.environment(&id)?;
+                self.write(&path, &environment.to_value())?;
+                let secrets = environment.secret_keys();
+                if !secrets.is_empty() {
+                    let text = format!(
+                        "The file contains the shared values of secret variables: {}",
+                        secrets.join(", ")
+                    );
+                    self.notice(true, text);
+                }
+            }
+            Command::Open(item_id) => {
+                let item = self.store.item(&item_id)?;
+                self.emit(Event::Opened { item_id, item });
+            }
+            Command::Save { item_id, item } => {
+                self.store.set_item(&item_id, &item)?;
+                self.show_collections()?;
+            }
+            Command::Add {
+                collection,
+                folder,
+                item,
+                tab,
+            } => {
+                let place = match &folder {
+                    Some(f) => Place::EndOfFolder(f),
+                    None => Place::EndOfCollection(&collection),
+                };
+                let item_id = self.store.add_item(place, &item)?;
+                self.show_collections()?;
+                match tab {
+                    Some(tab) => self.emit(Event::Added { tab, item_id }),
+                    None if item["item"].is_null() => self.emit(Event::Opened { item_id, item }),
+                    None => {}
+                }
+            }
+            Command::AddCollection(name) => {
+                self.store
+                    .add_collection(&self.workspace, &Collection::new(&name))?;
+                self.show_collections()?;
+            }
+            Command::Rename { id, name } => {
+                let mut item = self.store.item(&id)?;
+                item["name"] = name.into();
+                self.store.set_item(&id, &item)?;
+                self.show_collections()?;
+            }
+            Command::Duplicate(id) => {
+                self.store.duplicate_item(&id)?;
+                self.show_collections()?;
+            }
+            Command::Delete(id) => {
+                self.store.delete_item(&id)?;
+                self.show_collections()?;
+            }
+            Command::Move { id, before } => {
+                self.store.move_item(&id, Place::Before(&before))?;
+                self.show_collections()?;
+            }
+            Command::RenameCollection { id, name } => {
+                let mut fields = self.store.collection_fields(&id)?;
+                if let Some(info) = fields.get_mut("info") {
+                    info["name"] = name.into();
+                }
+                self.store.set_collection_fields(&id, &fields)?;
+                self.show_collections()?;
+            }
+            Command::DeleteCollection(id) => {
+                self.store.delete_collection(&id)?;
+                self.show_collections()?;
+            }
+            Command::Search(text) => {
+                let hits = self.store.search(&text, SEARCH_RESULTS)?;
+                self.emit(Event::Found { text, hits });
+            }
+            Command::Send {
+                tab,
+                item_id,
+                item,
+                environment,
+            } => {
+                if let Err(e) = self.start(tab, item_id, item, environment) {
+                    // The tab waits for an answer, so it needs one here too.
+                    self.emit(Event::Sent {
+                        tab,
+                        outcome: Arc::new(failure(e.to_string())),
+                    });
+                }
+            }
+            Command::Cancel(tab) => {
+                if let Some(cancel) = self.running.remove(&tab) {
+                    let _ = cancel.send(());
+                }
+            }
+            Command::Variables {
+                tab,
+                item_id,
+                environment,
+            } => {
+                let scopes = self.scopes(item_id.as_deref(), environment.as_deref())?;
+                let mut variables: Vec<Variable> = vec![];
+                for (scope, name) in scopes.iter().zip(["environment", "collection", "globals"]) {
+                    for (key, value) in scope.iter() {
+                        if !variables.iter().any(|v| v.name == *key) {
+                            variables.push(Variable {
+                                name: key.clone(),
+                                value: plain(value),
+                                scope: name,
+                            });
+                        }
+                    }
+                }
+                self.emit(Event::Variables { tab, variables });
+            }
+            Command::SaveTabs(tabs) => self.store.save_tabs(&self.workspace, &tabs)?,
+            Command::AddEnvironment(name) => {
+                self.store
+                    .add_environment(&self.workspace, &empty_environment(&name))?;
+                self.show_environments()?;
+            }
+            Command::OpenEnvironment(id) => {
+                let file = self.store.environment(&id)?.to_value();
+                let local = self.store.environment_local(&id)?;
+                self.emit(Event::EnvironmentOpened {
+                    name: plain(&file["name"]),
+                    rows: environment_rows(&file, local),
+                    id,
+                });
+            }
+            Command::SaveEnvironment { id, name, rows } => {
+                self.save_environment(&id, &name, &rows)?;
+                self.show_environments()?;
+            }
+            Command::DeleteEnvironment(id) => {
+                self.store.delete_environment(&id)?;
+                self.show_environments()?;
+            }
+            Command::ClearHistory => {
+                self.store.prune_history(0, i64::MAX)?;
+                self.emit(Event::History(vec![]));
+            }
+            Command::ClearCookies => {
+                self.cookies.clear();
+                self.store.set_setting("cookies", &self.cookies.to_json())?;
+            }
+            Command::SaveSettings(app) => {
+                self.settings = engine_settings(&app);
+                self.store.set_setting("app", &app)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&self, path: &std::path::Path, value: &Value) -> Result<(), Failure> {
+        let text = serde_json::to_vec_pretty(value)?;
+        std::fs::write(path, text)
+            .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        self.notice(false, format!("Exported to {}", path.display()));
+        Ok(())
+    }
+
+    fn import(&mut self, text: &str) -> Result<(), Failure> {
+        let file: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+        if file["values"].is_array() && file["info"].is_null() {
+            self.store.add_environment(&self.workspace, &file)?;
+            self.emit(Event::Imported {
+                name: plain(&file["name"]),
+                report: Report::default(),
+            });
+            return self.show_environments();
+        }
+        let (collection, report) = import_collection(text)?;
+        self.store.add_collection(&self.workspace, &collection)?;
+        self.emit(Event::Imported {
+            name: collection.name().into(),
+            report,
+        });
+        self.show_collections()
+    }
+
+    fn save_environment(
+        &mut self,
+        id: &str,
+        name: &str,
+        rows: &[EnvironmentRow],
+    ) -> Result<(), Failure> {
+        let mut file = self.store.environment(id)?.to_value();
+        let old = file["values"].take();
+        file["name"] = name.into();
+        let mut local = Fields::new();
+        let mut values = vec![];
+        for row in rows {
+            // Keep fields this app does not show, such as descriptions.
+            let known = old
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|v| v["key"] == row.key);
+            let mut v = known.cloned().unwrap_or_else(|| json!({"key": row.key}));
+            v["value"] = row.shared.clone();
+            v["enabled"] = row.enabled.into();
+            if row.secret {
+                v["type"] = "secret".into();
+            } else if v["type"] == "secret" || v["type"].is_null() {
+                v["type"] = "default".into();
+            }
+            values.push(v);
+            if let Some(value) = &row.local {
+                local.insert(row.key.clone(), value.clone());
+            }
+        }
+        file["values"] = values.into();
+        self.store.set_environment(id, &file)?;
+        self.store.set_local_values(id, &Value::Object(local))?;
+        Ok(())
+    }
+
+    /// Environment, collection and global variables, in the order of [`SCOPES`].
+    fn scopes(&self, item: Option<&str>, environment: Option<&str>) -> Result<[Scope; 3], Failure> {
+        let environment = match environment {
+            Some(id) => self.store.environment(id)?.scope(),
+            None => Scope::default(),
+        };
+        let collection = match item {
+            Some(id) => {
+                let id = self.store.collection_of(id)?;
+                let fields = self.store.collection_fields(&id)?;
+                let values = fields.get("variable").cloned().unwrap_or_default();
+                let mut scope = Scope::from_values(&values);
+                apply_local(&mut scope, self.store.collection_local(&id)?);
+                scope
+            }
+            None => Scope::default(),
+        };
+        let globals = self.store.setting("globals")?.unwrap_or_default();
+        let globals = globals.as_object().cloned().unwrap_or_default();
+        Ok([environment, collection, Scope::from_object(globals)])
+    }
+
+    fn start(
+        &mut self,
+        tab: u64,
+        item_id: Option<String>,
+        item: Value,
+        environment: Option<String>,
+    ) -> Result<(), Failure> {
+        let collection = match &item_id {
+            Some(id) => self.store.context_of(id, &item)?,
+            None => {
+                let mut c = Collection::new("");
+                c.items = vec![Node::from_value(item.clone())];
+                c
+            }
+        };
+        let request = items(&collection, &[])?
+            .pop()
+            .ok_or("there is no request to send")?;
+        let before = self.scopes(item_id.as_deref(), environment.as_deref())?;
+        let mut session = self
+            .idle
+            .pop()
+            .unwrap_or_else(|| Session::sharing(self.client.clone(), self.cookies.clone()));
+        session.settings = self.settings.clone();
+        session.variables = Default::default();
+        for (kind, scope) in SCOPES.into_iter().zip(&before) {
+            *session.variables.scope_mut(kind) = scope.clone();
+        }
+        let owner = item_id.as_deref().map(|id| self.store.collection_of(id));
+        let owner = owner.transpose()?;
+        let (cancel, cancelled) = oneshot::channel();
+        self.running.insert(tab, cancel);
+
+        let (events, messages, client) = (
+            self.events.clone(),
+            self.messages.clone(),
+            self.client.clone(),
+        );
+        let cookies = self.cookies.clone();
+        self.runtime.spawn(async move {
+            let typed = harkara_model::Request::from_value(&item["request"]);
+            let mut history = HistoryEntry {
+                at: now(),
+                method: typed.method.clone(),
+                url: typed.url.to_string(),
+                request: item,
+                ..Default::default()
+            };
+            let started = std::time::Instant::now();
+            let mut response = None;
+            let mut emit = |event: RunEvent| match event {
+                RunEvent::Console { level, args } => {
+                    let args: Vec<_> = args.iter().map(plain).collect();
+                    let text = args.join(" ");
+                    let _ = events.unbounded_send(Event::Log { tab, level, text });
+                }
+                RunEvent::Response(r) => response = Some(r),
+                _ => {}
+            };
+            let result = tokio::select! {
+                execution = send_item(&mut session, request, &mut emit) => Some(execution),
+                Ok(()) = cancelled => None,
+            };
+            let outcome = match result {
+                None => {
+                    // The sandbox may still be busy with a script, so the session is not reused.
+                    session = Session::sharing(client, cookies);
+                    for (kind, scope) in SCOPES.into_iter().zip(&before) {
+                        *session.variables.scope_mut(kind) = scope.clone();
+                    }
+                    failure("cancelled".into())
+                }
+                Some(execution) => {
+                    if let Some(first) = execution.exchanges.first() {
+                        history.url = first.url.clone();
+                    }
+                    history.status = execution.exchanges.last().map(|x| x.status);
+                    let show = move || show(execution, response);
+                    match tokio::task::spawn_blocking(show).await {
+                        Ok(outcome) => outcome,
+                        Err(e) => failure(e.to_string()),
+                    }
+                }
+            };
+            history.duration_ms = started.elapsed().as_millis() as u64;
+            if let Some(response) = &outcome.response {
+                history.duration_ms = response.total_time().as_millis() as u64;
+            }
+            let _ = messages.send(Message::Done(Box::new(Finished {
+                tab,
+                collection: owner,
+                environment,
+                before,
+                session,
+                history,
+                outcome,
+            })));
+        });
+        Ok(())
+    }
+
+    fn finish(&mut self, done: Finished) -> Result<(), Failure> {
+        self.running.remove(&done.tab);
+        let saved = self.save_results(&done);
+        self.emit(Event::Sent {
+            tab: done.tab,
+            outcome: Arc::new(done.outcome),
+        });
+        if self.idle.len() < 4 {
+            self.idle.push(done.session);
+        }
+        saved?;
+        let history = self.store.history(&self.workspace, HISTORY_SHOWN)?;
+        self.emit(Event::History(history));
+        Ok(())
+    }
+
+    /// Stores variables that scripts changed, cookies and the history entry.
+    fn save_results(&mut self, done: &Finished) -> Result<(), Failure> {
+        let change = |i: usize| changes(&done.before[i], done.session.variables.scope(SCOPES[i]));
+        let environment = change(0);
+        if let Some(id) = done
+            .environment
+            .as_ref()
+            .filter(|_| !environment.is_empty())
+        {
+            let mut local = self.store.environment_local(id)?;
+            local.extend(environment);
+            self.store.set_local_values(id, &Value::Object(local))?;
+        }
+        let collection = change(1);
+        if let Some(id) = done.collection.as_ref().filter(|_| !collection.is_empty()) {
+            let mut local = self.store.collection_local(id)?;
+            local.extend(collection);
+            self.store.set_collection_local(id, &local)?;
+        }
+        let globals = change(2);
+        if !globals.is_empty() {
+            let stored = self.store.setting("globals")?.unwrap_or_default();
+            let mut scope = Scope::from_object(stored.as_object().cloned().unwrap_or_default());
+            apply_local(&mut scope, globals);
+            self.store
+                .set_setting("globals", &json!(scope.as_object()))?;
+        }
+        self.store.set_setting("cookies", &self.cookies.to_json())?;
+        self.store.add_history(&self.workspace, &done.history)?;
+        Ok(())
+    }
+}
+
+fn now() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Text for people: strings without quotes, other values as JSON.
+fn plain(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn apply_local(scope: &mut Scope, local: Fields) {
+    for (key, value) in local {
+        match value {
+            Value::Null => scope.unset(&key),
+            value => scope.set(&key, value),
+        }
+    }
+}
+
+/// New and changed values. Removed ones become null.
+fn changes(before: &Scope, after: &Scope) -> Fields {
+    let mut out = Fields::new();
+    for (key, value) in after.iter() {
+        if before.get(key) != Some(value) {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    for (key, _) in before.iter() {
+        if after.get(key).is_none() {
+            out.insert(key.clone(), Value::Null);
+        }
+    }
+    out
+}
+
+fn environment_rows(file: &Value, mut local: Fields) -> Vec<EnvironmentRow> {
+    let shared = file["values"].as_array().into_iter().flatten();
+    let mut rows: Vec<_> = shared
+        .map(|v| {
+            let key = plain(&v["key"]);
+            EnvironmentRow {
+                shared: v["value"].clone(),
+                local: local.shift_remove(&key),
+                secret: v["type"] == "secret",
+                enabled: v["enabled"] != false && v["disabled"] != true,
+                key,
+            }
+        })
+        .collect();
+    // Variables that scripts created here.
+    rows.extend(local.into_iter().map(|(key, value)| EnvironmentRow {
+        key,
+        shared: "".into(),
+        local: Some(value),
+        secret: false,
+        enabled: true,
+    }));
+    rows
+}
+
+fn engine_settings(app: &Value) -> harkara_engine::Settings {
+    let mut settings = harkara_engine::Settings {
+        verify_tls: app["verifyTls"] != false,
+        follow_redirects: app["followRedirects"] != false,
+        ..Default::default()
+    };
+    let timeout = app["timeoutMs"].as_u64().filter(|ms| *ms > 0);
+    settings.request_timeout = timeout.map(Duration::from_millis);
+    settings
+}
+
+fn failure(message: String) -> Outcome {
+    Outcome {
+        execution: Execution {
+            request_error: Some(message),
+            ..Default::default()
+        },
+        response: None,
+        pretty: None,
+        raw: None,
+    }
+}
+
+/// Prepares a response for display.
+fn show(execution: Execution, response: Option<Arc<Response>>) -> Outcome {
+    let pretty = response.as_ref().and_then(|r| pretty_json(&r.body));
+    Outcome {
+        execution,
+        pretty: pretty.map(|p| Arc::new(Document::new(p))),
+        raw: response.clone().map(|r| Arc::new(Document::of_response(r))),
+        response,
+    }
+}

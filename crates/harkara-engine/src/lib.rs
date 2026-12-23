@@ -37,6 +37,15 @@ impl Default for Session {
 }
 
 impl Session {
+    /// A session with its own variables and scripts that shares connections and cookies.
+    pub fn sharing(client: Client, cookies: Arc<CookieJar>) -> Self {
+        Self {
+            client,
+            cookies,
+            ..Self::default()
+        }
+    }
+
     /// The sandbox starts with the first script, so unscripted requests do not pay for it.
     pub(crate) fn sandbox(&mut self) -> Sandbox {
         self.sandbox

@@ -27,6 +27,7 @@ impl Environment {
         self.shared["name"].as_str().unwrap_or_default()
     }
 
+    /// A null value hides the shared one.
     pub fn set_local(&mut self, key: &str, value: Value) {
         self.local.insert(key.to_owned(), value);
     }
@@ -35,7 +36,10 @@ impl Environment {
     pub fn scope(&self) -> Scope {
         let mut scope = Scope::from_values(&self.shared["values"]);
         for (k, v) in &self.local {
-            scope.set(k, v.clone());
+            match v {
+                Value::Null => scope.unset(k),
+                v => scope.set(k, v.clone()),
+            }
         }
         scope
     }

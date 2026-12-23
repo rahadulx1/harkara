@@ -219,6 +219,12 @@ impl Url {
         url
     }
 
+    /// Names of path variables such as `:id`, in order.
+    pub fn path_variables(&self) -> impl Iterator<Item = &str> {
+        let segments = self.path.iter().flatten();
+        segments.filter_map(|s| path_variable(s))
+    }
+
     /// Reads a string or Postman's object form.
     pub fn from_value(v: &Value) -> Self {
         let object = match v {

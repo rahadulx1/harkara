@@ -9,6 +9,7 @@ pub use tree::{Kind, Place, SearchHit, TreeRow};
 pub use vault::{Key, KeySource, KeychainKey, MemoryKey, Vault};
 
 use harkara_formats::Environment;
+use harkara_model::Fields;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -36,7 +37,11 @@ pub enum StoreError {
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// One entry per format version. Never change an entry that has been released.
-const MIGRATIONS: &[&str] = &[include_str!("schema/1.sql"), include_str!("schema/2.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema/1.sql"),
+    include_str!("schema/2.sql"),
+    include_str!("schema/3.sql"),
+];
 
 pub struct Store {
     pub(crate) db: Connection,
@@ -180,6 +185,28 @@ impl Store {
             "UPDATE environments SET local = ?2 WHERE id = ?1",
             params![id, values.to_string()],
         )?)
+    }
+
+    pub fn environment_local(&self, id: &str) -> Result<Fields> {
+        self.local("SELECT local FROM environments WHERE id = ?1", id)
+    }
+
+    /// Values of collection variables that stay on this machine.
+    pub fn collection_local(&self, id: &str) -> Result<Fields> {
+        self.local("SELECT local FROM collections WHERE id = ?1", id)
+    }
+
+    pub fn set_collection_local(&mut self, id: &str, values: &Fields) -> Result<()> {
+        let text = serde_json::to_string(values)?;
+        found(self.db.execute(
+            "UPDATE collections SET local = ?2 WHERE id = ?1",
+            [id, &text],
+        )?)
+    }
+
+    fn local(&self, sql: &str, id: &str) -> Result<Fields> {
+        let text: Option<String> = self.db.query_row(sql, [id], |r| r.get(0)).optional()?;
+        Ok(serde_json::from_str(&text.ok_or(StoreError::NotFound)?)?)
     }
 
     pub fn delete_environment(&mut self, id: &str) -> Result<()> {

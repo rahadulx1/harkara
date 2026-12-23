@@ -210,8 +210,10 @@ fn a_newer_database_is_refused_and_upgrades_are_backed_up() {
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.pragma_update(None, "user_version", 999).unwrap();
     assert!(matches!(Store::open(&path), Err(StoreError::Newer(999))));
-    raw.execute_batch("DROP TABLE vault; PRAGMA user_version = 1;")
-        .unwrap();
+    raw.execute_batch(
+        "DROP TABLE vault; ALTER TABLE collections DROP COLUMN local; PRAGMA user_version = 1;",
+    )
+    .unwrap();
     drop(raw);
     drop(Store::open(&path).unwrap());
     assert!(dir.path().join("h.db.v1.bak").exists());
@@ -266,4 +268,37 @@ fn five_thousand_requests_import_quickly() {
         "{:?}",
         start.elapsed()
     );
+}
+
+#[test]
+fn an_item_can_be_loaded_with_only_its_parents() {
+    let (mut s, w) = store();
+    let c = s.add_collection(&w, &small()).unwrap();
+    let edited = json!({"name": "edited", "request": "http://x"});
+    let context = s.context_of(&id(&s, &c, "c"), &edited).unwrap();
+    assert_eq!(
+        context.to_value(),
+        json!({"info": {"name": "C"}, "item": [{"name": "F", "item": [edited]}]})
+    );
+}
+
+#[test]
+fn collections_keep_local_values_out_of_the_export() {
+    let (mut s, w) = store();
+    let c = s.add_collection(&w, &small()).unwrap();
+    assert!(s.collection_local(&c).unwrap().is_empty());
+    let local = json!({"k": 1}).as_object().unwrap().clone();
+    s.set_collection_local(&c, &local).unwrap();
+    assert_eq!(s.collection_local(&c).unwrap(), local);
+    assert_eq!(s.collection(&c).unwrap().to_value(), small().to_value());
+}
+
+#[test]
+fn local_values_of_an_environment_can_be_read_back() {
+    let (mut s, w) = store();
+    let e = s
+        .add_environment(&w, &json!({"name": "E", "values": []}))
+        .unwrap();
+    s.set_local_values(&e, &json!({"k": "mine"})).unwrap();
+    assert_eq!(s.environment_local(&e).unwrap()["k"], "mine");
 }

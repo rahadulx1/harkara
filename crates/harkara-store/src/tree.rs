@@ -175,6 +175,42 @@ impl Store {
         Ok(serde_json::from_str(&text.ok_or(StoreError::NotFound)?)?)
     }
 
+    /// A collection with only this item and the folders around it, using `content` for the item.
+    pub fn context_of(&self, id: &str, content: &Value) -> Result<Collection> {
+        let mut node = Node::from_value(content.clone());
+        let mut next = id.to_owned();
+        loop {
+            let sql = "SELECT collection_id, parent_id FROM items WHERE id = ?1";
+            let row: Option<(String, Option<String>)> = self
+                .db
+                .query_row(sql, [&next], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let (collection, parent) = row.ok_or(StoreError::NotFound)?;
+            let Some(parent) = parent else {
+                return Ok(Collection {
+                    fields: self.collection_fields(&collection)?,
+                    items: vec![node],
+                });
+            };
+            let fields = match self.item(&parent)? {
+                Value::Object(m) => m,
+                _ => Fields::new(),
+            };
+            node = Node::Folder(Folder {
+                fields,
+                items: vec![node],
+            });
+            next = parent;
+        }
+    }
+
+    /// The collection that holds an item.
+    pub fn collection_of(&self, id: &str) -> Result<String> {
+        let sql = "SELECT collection_id FROM items WHERE id = ?1";
+        let row = self.db.query_row(sql, [id], |r| r.get(0)).optional()?;
+        row.ok_or(StoreError::NotFound)
+    }
+
     pub fn set_item(&mut self, id: &str, content: &Value) -> Result<()> {
         let tx = self.db.transaction()?;
         let sql = "SELECT rowid, is_folder FROM items WHERE id = ?1";

@@ -30,3 +30,12 @@ fn local_values_win_locally_but_are_never_exported() {
     assert_eq!(e.to_value(), v);
     assert_eq!(e.secret_keys(), ["s"]);
 }
+
+/// Scripts can unset a shared variable on this machine without changing the shared file.
+#[test]
+fn a_null_local_value_hides_the_shared_one() {
+    let mut e = Environment::from_json(r#"{"values": [{"key": "a", "value": "1"}]}"#).unwrap();
+    e.set_local("a", serde_json::Value::Null);
+    assert_eq!(e.scope().get("a"), None);
+    assert_eq!(e.to_value()["values"][0]["value"], "1");
+}

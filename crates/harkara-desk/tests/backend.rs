@@ -1,0 +1,229 @@
+use echo_server::start;
+use futures_util::StreamExt;
+use harkara_desk::backend::{Backend, Command, Event};
+use serde_json::{json, Value};
+use std::path::Path;
+
+struct App {
+    backend: Backend,
+    events: futures_channel::mpsc::UnboundedReceiver<Event>,
+}
+
+impl App {
+    fn open(dir: &Path) -> Self {
+        let (backend, events) = Backend::start(dir.join("h.db"));
+        Self { backend, events }
+    }
+    async fn wait<T>(&mut self, mut pick: impl FnMut(&Event) -> Option<T>) -> T {
+        let find = async {
+            loop {
+                let event = self.events.next().await.expect("the backend stopped");
+                if let Some(found) = pick(&event) {
+                    return found;
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), find)
+            .await
+            .expect("no such event")
+    }
+}
+
+fn collection(host: &str) -> String {
+    let script = |listen: &str, code: &str| json!({"listen": listen, "script": {"exec": [code]}});
+    json!({"info": {"name": "C", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{t}}"}]},
+        "variable": [{"key": "t", "value": "tok"}, {"key": "host", "value": host}],
+        "event": [script("test", "pm.test('from collection', () => {}); pm.environment.set('seen', pm.response.code); console.log('hi', {a: 1})")],
+        "item": [{"name": "One", "request": "http://{{host}}/one"}]}).to_string()
+}
+
+#[tokio::test]
+async fn a_request_is_imported_sent_saved_and_remembered() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.wait(|e| matches!(e, Event::Ready(_)).then_some(()))
+        .await;
+    app.backend
+        .send(Command::Import(collection(&host.to_string())));
+    let id = app
+        .wait(|e| {
+            if let Event::Collections(c) = e {
+                Some(c[0].rows[0].id.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    app.backend.send(Command::Import(
+        json!({"name": "E", "values": [{"key": "seen", "value": "no"}]}).to_string(),
+    ));
+    let env = app
+        .wait(|e| {
+            if let Event::Environments(l) = e {
+                Some(l[0].id.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+
+    app.backend.send(Command::Open(id.clone()));
+    let mut item = app
+        .wait(|e| {
+            if let Event::Opened { item, .. } = e {
+                Some(item.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    item["request"] = json!({"method": "POST", "url": "http://{{host}}/edited"});
+    app.backend.send(Command::Send {
+        tab: 7,
+        item_id: Some(id.clone()),
+        item: item.clone(),
+        environment: Some(env.clone()),
+    });
+    let line = app
+        .wait(|e| {
+            if let Event::Log {
+                tab: 7,
+                level,
+                text,
+            } = e
+            {
+                Some(format!("{level} {text}"))
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(line, "log hi {\"a\":1}");
+    let outcome = app
+        .wait(|e| {
+            if let Event::Sent { tab: 7, outcome } = e {
+                Some(outcome.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(outcome.execution.assertions[0].name, "from collection");
+    assert!(outcome.pretty.as_ref().unwrap().len() > 3);
+    let sent = log.lock().unwrap()[0].clone();
+    assert_eq!(
+        (sent.path.as_str(), sent.header("authorization")),
+        ("/edited", Some("Bearer tok"))
+    );
+
+    app.backend.send(Command::Save {
+        item_id: id.clone(),
+        item,
+    });
+    app.wait(|e| matches!(e, Event::Collections(c) if c[0].rows[0].method == "POST").then_some(()))
+        .await;
+    app.backend
+        .send(Command::SaveTabs(vec![json!({"item": id})]));
+    drop(app);
+
+    let mut app = App::open(dir.path());
+    let ready = app
+        .wait(|e| {
+            if let Event::Ready(r) = e {
+                Some(r.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(ready.tabs, [json!({"item": id})]);
+    assert_eq!(
+        (ready.history[0].url.as_str(), ready.history[0].status),
+        (format!("http://{host}/edited").as_str(), Some(200))
+    );
+    app.backend.send(Command::OpenEnvironment(env));
+    let rows = app
+        .wait(|e| {
+            if let Event::EnvironmentOpened { rows, .. } = e {
+                Some(rows.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(
+        (&rows[0].shared, &rows[0].local),
+        (&json!("no"), &Some(json!(200)))
+    );
+}
+
+#[tokio::test]
+async fn sending_can_be_cancelled_and_does_not_block_others() {
+    let (host, _) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let send = |tab, path: &str| Command::Send {
+        tab,
+        item_id: None,
+        item: json!({"request": format!("http://{host}{path}")}),
+        environment: None,
+    };
+    app.backend.send(send(1, "/delay/60000"));
+    app.backend.send(send(2, "/fast"));
+    app.wait(|e| matches!(e, Event::Sent { tab: 2, .. }).then_some(()))
+        .await;
+    app.backend.send(Command::Cancel(1));
+    let error = app
+        .wait(|e| {
+            if let Event::Sent { tab: 1, outcome } = e {
+                outcome.execution.request_error.clone()
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(error, "cancelled");
+}
+
+#[tokio::test]
+async fn unusable_imports_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::Import("nonsense".into()));
+    assert!(app
+        .wait(|e| if let Event::Notice { error: true, text } = e {
+            Some(text.clone())
+        } else {
+            None
+        })
+        .await
+        .contains("import"));
+}
+
+#[tokio::test]
+async fn exports_equal_the_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let text = collection("h");
+    app.backend.send(Command::Import(text.clone()));
+    let id = app
+        .wait(|e| {
+            if let Event::Collections(c) = e {
+                Some(c[0].id.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    let path = dir.path().join("out.json");
+    app.backend.send(Command::Export {
+        collection: id,
+        path: path.clone(),
+    });
+    app.wait(|e| matches!(e, Event::Notice { error: false, .. }).then_some(()))
+        .await;
+    let out: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(out, serde_json::from_str::<Value>(&text).unwrap());
+}
