@@ -54,8 +54,14 @@ Packages that need Node modules such as `fs` or `crypto` do not work. `HARKARA_N
 | Windows | `%APPDATA%\Harkara` |
 | Linux | `~/.local/share/harkara` |
 
+After a crash, the folder `crashes` has a note with the place in the code. It is never sent anywhere.
 Set `HARKARA_DATA` to use another folder. Vault secrets are encrypted with a key from the system keychain.
 **Everything else, including history, local variable values, cookies and OAuth tokens, is stored unencrypted.**
+
+## Install
+
+`packaging/macos.sh` builds a disk image for macOS and `packaging/linux.sh` a `.deb` file. The "Release" workflow also
+builds an `.msi` for Windows. None of them is signed yet, so macOS and Windows warn about downloaded copies.
 
 ## Develop
 

@@ -81,6 +81,13 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - HTTP/3 uses `quinn` and `h3`, which is still at version 0.0.x. It is only used when a request asks for it (`protocolVersion: http3`, unknown to Postman) and never falls back to HTTP/2. "Automatic" chooses between HTTP/1.1 and HTTP/2.
 - It does not work through proxies. A server that does not answer is given up after 10 seconds.
 
+## Releases
+
+- `packaging/macos.sh` was run and its result opened. The Linux script, the Windows installer and the "Release" workflow were never run.
+- Signing needs certificates of the owner: `MACOS_IDENTITY` and `NOTARY_PROFILE` for macOS, and a code signing certificate for Windows.
+- Automatic updates need a place for the files and a signing key that only the owner has, so there are none. An updater without both would be a way in for attackers.
+- Crashes are noted on this computer only: version, system, place in the code and call stack, without the message, which may contain data.
+
 ## Connection tabs
 
 - WebSocket, Socket.IO, MQTT and gRPC open in tabs of their own. They are kept with the open tabs, not in collections, because the v2.1 format has no place for them. An MQTT password typed there is stored as plain text in the local database.
@@ -146,5 +153,8 @@ times have not been measured.
 
 ## Not built yet
 
-- Release: installers, signing, updates, crash reports, benchmarks in CI.
-- Window: drag and drop, multiple selection, side-by-side layout.
+- Release: signed installers, automatic updates, sending crash reports.
+- Window: multiple selection, renaming in place, `{{$dynamic}}` variables in suggestions, passphrases of PFX files.
+- Scripts: `pm.message` for gRPC and WebSocket.
+- Connections: SOCKS proxies.
+- Command: cookie jar files, `--export-collection`, `--verbose`, and collections from a URL.

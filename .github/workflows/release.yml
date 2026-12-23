@@ -1,0 +1,49 @@
+# Builds installers for a tag such as v0.1.0 and keeps them with the workflow run. Nothing is published.
+# They are not signed: see "Releases" in docs/decisions.md.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - run: ./packaging/macos.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+  linux:
+    # The oldest system decides which ones can run the result.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libvulkan1
+      - run: ./packaging/linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked -p harkara-app -p harkara-cli
+      - run: dotnet tool install --global wix --version 5.0.2
+      - shell: bash
+        run: |
+          mkdir -p dist
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          wix build packaging/windows.wxs -arch x64 -d Version="$version" -o "dist/Harkara-$version-x64.msi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*

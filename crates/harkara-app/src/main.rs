@@ -4,6 +4,7 @@ use gpui_kit::{prelude::*, px, size, TitlebarOptions, WindowBounds, WindowOption
 use harkara_app::{Harkara, Launch};
 
 fn main() {
+    harkara_desk::crash::install(harkara_app::database_path().with_file_name("crashes"));
     let app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
     app.run(|cx| {
         gpui_kit::init(cx);

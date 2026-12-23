@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Harkara
+Comment=API client for Postman collections
+Exec=harkara-desktop
+Icon=harkara
+Categories=Development;Network;
+Terminal=false

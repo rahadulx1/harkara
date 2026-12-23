@@ -3,3 +3,4 @@ node_modules/
 .remember/
 .superpowers/
 .DS_Store
+/dist

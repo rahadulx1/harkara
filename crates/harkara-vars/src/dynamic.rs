@@ -2,7 +2,7 @@
 //!
 //! The names and value shapes follow Postman's documented list; the word lists are our own.
 
-use chrono::{Duration, Local, SecondsFormat, Utc};
+use jiff::{SignedDuration, Timestamp, Zoned};
 use rand::{rngs::ThreadRng, RngExt};
 
 const FIRST: &[&str] = &[
@@ -388,8 +388,9 @@ impl Gen {
     }
 
     fn date(&mut self, low_minutes: i64, high_minutes: i64) -> String {
-        let t = Local::now() + Duration::minutes(self.0.random_range(low_minutes..=high_minutes));
-        t.format("%a %b %d %Y %H:%M:%S GMT%z").to_string()
+        let t = Zoned::now()
+            + SignedDuration::from_mins(self.0.random_range(low_minutes..=high_minutes));
+        t.strftime("%a %b %d %Y %H:%M:%S GMT%z").to_string()
     }
 
     fn name(&mut self) -> String {
@@ -415,8 +416,8 @@ pub fn generate(name: &str) -> Option<String> {
     }
     Some(match name {
         "guid" | "randomUUID" => uuid::Uuid::new_v4().to_string(),
-        "timestamp" => Utc::now().timestamp().to_string(),
-        "isoTimestamp" => Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+        "timestamp" => Timestamp::now().as_second().to_string(),
+        "isoTimestamp" => format!("{:.3}", Timestamp::now()),
         "randomInt" => g.int(0, 1000).to_string(),
         "randomPhoneNumber" => format!("{}-{}-{}", g.int(200, 999), g.int(200, 999), g.chars(DIGITS, 4)),
         "randomPhoneNumberExt" => {

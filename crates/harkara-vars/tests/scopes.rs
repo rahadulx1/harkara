@@ -74,3 +74,26 @@ fn user_variables_override_dynamic_ones() {
         .set("$guid", json!("fixed"));
     assert_eq!(vars.resolve("{{$guid}}"), "fixed");
 }
+
+#[test]
+fn dates_have_the_shape_of_postman() {
+    let vars = Variables::default();
+    // Letters and digits stand for themselves, so only the shape counts.
+    let shape = |name: &str| -> String {
+        let text = vars.resolve(&format!("{{{{${name}}}}}"));
+        let kind = |c: char| match c {
+            c if c.is_ascii_digit() => '0',
+            '+' | '-' if name.starts_with("randomDate") => '+',
+            c => c,
+        };
+        text.chars().map(kind).collect()
+    };
+    assert_eq!(shape("isoTimestamp"), "0000-00-00T00:00:00.000Z");
+    assert_eq!(shape("timestamp"), "0000000000");
+    for name in ["randomDatePast", "randomDateFuture", "randomDateRecent"] {
+        let text = shape(name);
+        // Such as "Tue Mar 03 2026 10:20:30 GMT+0600".
+        assert_eq!(&text[7..], " 00 0000 00:00:00 GMT+0000", "{text}");
+        assert!(text[..3].chars().all(char::is_alphabetic), "{text}");
+    }
+}
