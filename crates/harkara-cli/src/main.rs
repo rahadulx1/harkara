@@ -280,11 +280,30 @@ struct SendArgs {
     /// Basic auth, as user:password
     #[arg(short, long)]
     user: Option<String>,
+    /// HTTP version of the request
+    #[arg(
+        long,
+        value_enum,
+        value_name = "VERSION",
+        conflicts_with = "collection"
+    )]
+    http: Option<HttpChoice>,
     /// Print the status line and headers too
     #[arg(short, long)]
     include: bool,
     #[command(flatten)]
     common: Common,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum HttpChoice {
+    #[value(name = "1.1")]
+    Http1,
+    #[value(name = "2")]
+    Http2,
+    #[value(name = "3")]
+    Http3,
+    Auto,
 }
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -439,7 +458,14 @@ fn ad_hoc(a: &SendArgs) -> Result<Collection, String> {
     let request =
         json!({"method": method, "url": a.target, "header": headers, "body": body, "auth": auth});
     // Unlike a saved request, an explicit body is always sent.
-    let item = json!({"name": a.target, "request": request, "protocolProfileBehavior": {"disableBodyPruning": true}});
+    let version = match a.http {
+        Some(HttpChoice::Http2) => "http2",
+        Some(HttpChoice::Http3) => "http3",
+        Some(HttpChoice::Auto) => "auto",
+        Some(HttpChoice::Http1) | None => "http1",
+    };
+    let behavior = json!({"disableBodyPruning": true, "protocolVersion": version});
+    let item = json!({"name": a.target, "request": request, "protocolProfileBehavior": behavior});
     Collection::from_value(json!({"info": {"name": "send"}, "item": [item]}))
         .ok_or_else(|| "could not build the request".into())
 }

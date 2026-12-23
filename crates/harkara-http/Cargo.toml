@@ -12,12 +12,15 @@ cookie_store = "0.22.1"
 flate2 = "1.1.11"
 futures-util = "0.3.34"
 h2 = "0.4.21"
+h3 = "0.0.9"
+h3-quinn = "0.0.12"
 harkara-model.workspace = true
 http = "1.6.0"
 httparse = "1.10.1"
 memmap2 = "0.9.12"
 mime_guess = "2.0.5"
 p12-keystore = "0.4.3"
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rand = "0.10.5"
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "tls12", "logging"] }
 rustls-platform-verifier = "0.7.1"

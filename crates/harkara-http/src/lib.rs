@@ -8,6 +8,7 @@ mod connect;
 mod cookies;
 mod h1;
 mod h2_client;
+mod h3_client;
 mod multipart;
 mod sse;
 mod tls;
@@ -99,6 +100,8 @@ pub enum HttpVersion {
     Http2,
     /// Lets the server choose during the TLS handshake.
     Auto,
+    /// Over QUIC. Never chosen by itself.
+    Http3,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -307,6 +310,8 @@ pub enum Error {
     Decode(std::io::Error),
     #[error("HTTP/2 error: {0}")]
     Http2(#[from] h2::Error),
+    #[error("HTTP/3 error: {0}")]
+    Http3(String),
     #[error("stopped after {0} redirects")]
     TooManyRedirects(usize),
     #[error("no response within {0:?}")]

@@ -30,13 +30,12 @@ pub(crate) async fn handshake(stream: Stream) -> Result<SendRequest<Bytes>, Erro
     Ok(sender)
 }
 
-pub(crate) async fn run(
-    sender: SendRequest<Bytes>,
+/// The head of a request, as HTTP/2 and HTTP/3 want it.
+pub(crate) fn head(
     request: &Request,
-    exchange: &mut Exchange,
-    events: Option<&EventSink>,
-) -> Result<Body, Error> {
-    let start = Instant::now();
+    exchange: &Exchange,
+    version: http::Version,
+) -> Result<http::Request<()>, Error> {
     let url = &request.url;
     let authority = find(&exchange.request_headers, "host").unwrap_or(&url.authority);
     let invalid = |e: http::Error| Error::InvalidUrl(format!("{}: {e}", url.href));
@@ -49,14 +48,39 @@ pub(crate) async fn run(
     let mut head = http::Request::builder()
         .method(request.method.as_str())
         .uri(uri)
-        .version(http::Version::HTTP_2);
+        .version(version);
     for (k, v) in &exchange.request_headers {
         let name = k.to_ascii_lowercase();
         if !CONNECTION_HEADERS.contains(&name.as_str()) {
             head = head.header(name, v.as_bytes());
         }
     }
-    let head = head.body(()).map_err(invalid)?;
+    head.body(()).map_err(invalid)
+}
+
+pub(crate) fn read_head<B>(exchange: &mut Exchange, response: &http::Response<B>) {
+    exchange.status = response.status().as_u16();
+    exchange.reason = response
+        .status()
+        .canonical_reason()
+        .unwrap_or_default()
+        .into();
+    let text = |v: &http::HeaderValue| String::from_utf8_lossy(v.as_bytes()).into_owned();
+    exchange.response_headers = response
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), text(v)))
+        .collect();
+}
+
+pub(crate) async fn run(
+    sender: SendRequest<Bytes>,
+    request: &Request,
+    exchange: &mut Exchange,
+    events: Option<&EventSink>,
+) -> Result<Body, Error> {
+    let start = Instant::now();
+    let head = head(request, exchange, http::Version::HTTP_2)?;
     let empty = request.payload.is_empty();
     let mut sender = sender.ready().await?;
     let (response, upload) = sender.send_request(head, empty)?;
@@ -72,18 +96,7 @@ pub(crate) async fn run(
     let receive = async {
         let response = response.await?;
         exchange.timing.wait = start.elapsed();
-        exchange.status = response.status().as_u16();
-        exchange.reason = response
-            .status()
-            .canonical_reason()
-            .unwrap_or_default()
-            .into();
-        let text = |v: &http::HeaderValue| String::from_utf8_lossy(v.as_bytes()).into_owned();
-        exchange.response_headers = response
-            .headers()
-            .iter()
-            .map(|(k, v)| (k.to_string(), text(v)))
-            .collect();
+        read_head(exchange, &response);
 
         let start = Instant::now();
         let mut decoder = Decoder::new(exchange, events)?;

@@ -782,3 +782,88 @@ async fn a_server_cannot_redirect_to_a_unix_socket() {
     let refused = send(get(&format!("http://{address}/"))).await;
     assert!(matches!(refused, Err(Error::Socket(_))), "{refused:?}");
 }
+
+/// Answers with method, path and size of the body, over QUIC.
+async fn h3_server() -> (String, String) {
+    use std::sync::Arc;
+    let key = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let der = rustls::pki_types::PrivateKeyDer::try_from(key.signing_key.serialize_der()).unwrap();
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![key.cert.der().clone()], der)
+        .unwrap();
+    config.alpn_protocols = vec![b"h3".to_vec()];
+    let config = quinn::crypto::rustls::QuicServerConfig::try_from(config).unwrap();
+    let config = quinn::ServerConfig::with_crypto(Arc::new(config));
+    let endpoint = quinn::Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = endpoint.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Some(incoming) = endpoint.accept().await {
+            tokio::spawn(async move {
+                let Ok(connection) = incoming.await else {
+                    return;
+                };
+                let connection = h3_quinn::Connection::new(connection);
+                let mut server: h3::server::Connection<_, bytes::Bytes> =
+                    h3::server::Connection::new(connection).await.unwrap();
+                while let Ok(Some(resolver)) = server.accept().await {
+                    let (head, mut stream) = resolver.resolve_request().await.unwrap();
+                    let mut n = 0;
+                    while let Ok(Some(data)) = stream.recv_data().await {
+                        n += bytes::Buf::remaining(&data);
+                    }
+                    let host = head.headers().get("host").is_some();
+                    let text = format!("{} {} {n} {host}", head.method(), head.uri());
+                    let answer = http::Response::builder().header("x-h3", "1");
+                    let answer = answer.body(()).unwrap();
+                    stream.send_response(answer).await.unwrap();
+                    stream.send_data(text.into()).await.unwrap();
+                    stream.finish().await.unwrap();
+                }
+            });
+        }
+    });
+    (format!("https://localhost:{port}"), key.cert.pem())
+}
+
+#[tokio::test]
+async fn http3_is_used_when_asked_for() {
+    let (url, ca) = h3_server().await;
+    let mut s = Settings {
+        version: HttpVersion::Http3,
+        extra_ca_pem: Some(ca),
+        ..Default::default()
+    };
+    let c = Client::new();
+    let mut r = Request::new("POST", &format!("{url}/x?y=1"));
+    r.headers = vec![
+        ("Host".into(), "h".into()),
+        ("Connection".into(), "keep-alive".into()),
+    ];
+    r.payload = Payload::Bytes(vec![1; 200_000]);
+    let got = c.send(r, &s, None).await.unwrap();
+    let last = got.last();
+    assert_eq!((last.version, last.status), ("HTTP/3", 200));
+    assert_eq!(last.tls.as_deref(), Some("TLSv1.3"));
+    assert!(last.timing.tls.is_some() && last.remote.is_some());
+    let text = String::from_utf8_lossy(&got.body).into_owned();
+    assert!(text.ends_with("/x?y=1 200000 false"), "{text}");
+    assert!(c.send(get(&url), &s, None).await.unwrap().last().reused);
+
+    // An unknown certificate, plain HTTP and a proxy are refused.
+    s.extra_ca_pem = None;
+    let e = c.send(get(&url), &s, None).await.unwrap_err();
+    assert!(matches!(e, Error::Tls { .. }), "{e}");
+    let e = c.send(get("http://localhost:1/"), &s, None).await;
+    assert!(e.unwrap_err().to_string().contains("https"));
+    s.proxy = Some(harkara_http::Proxy {
+        address: "127.0.0.1:1".into(),
+        credentials: None,
+        bypass: vec![],
+    });
+    let e = c.send(get(&url), &s, None).await.unwrap_err();
+    assert!(e.to_string().contains("proxy"), "{e}");
+}

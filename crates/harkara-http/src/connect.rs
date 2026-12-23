@@ -1,6 +1,6 @@
 use crate::{
-    body::Body, h1::H1, h2_client, tls, Error, EventSink, Exchange, HttpVersion, Payload, Proxy,
-    Request, Settings, Timing,
+    body::Body, h1::H1, h2_client, h3_client, tls, Error, EventSink, Exchange, HttpVersion,
+    Payload, Proxy, Request, Settings, Timing,
 };
 use base64::{prelude::BASE64_STANDARD, Engine};
 use bytes::Bytes;
@@ -46,6 +46,7 @@ struct TlsKey {
 enum Wire {
     H1(H1),
     H2(h2::client::SendRequest<Bytes>),
+    H3(h3_client::Sender, quinn::Connection),
 }
 
 pub(crate) struct Connection {
@@ -174,7 +175,7 @@ impl Pool {
     pub async fn raw(&self, url: &WireUrl, s: &Settings) -> Result<Stream, Error> {
         let s = Settings {
             version: match s.version {
-                HttpVersion::Auto => HttpVersion::Http1,
+                HttpVersion::Auto | HttpVersion::Http3 => HttpVersion::Http1,
                 v => v,
             },
             ..s.clone()
@@ -192,6 +193,9 @@ impl Pool {
         proxy: Option<&Proxy>,
         s: &Settings,
     ) -> Result<Connection, Error> {
+        if s.version == HttpVersion::Http3 {
+            return self.open_h3(url, port, key, s).await;
+        }
         let d = self.dial(url, port, &key, proxy, s, false).await?;
         let wire = if d.use_h2 {
             Wire::H2(h2_client::handshake(d.stream).await?)
@@ -206,6 +210,49 @@ impl Pool {
             remote: d.remote,
             reused: false,
             tls: d.tls,
+        })
+    }
+
+    async fn open_h3(
+        &self,
+        url: &WireUrl,
+        port: u16,
+        key: Key,
+        s: &Settings,
+    ) -> Result<Connection, Error> {
+        let refused = |why: &str| Err(Error::Http3(why.into()));
+        let tls = match &key.tls {
+            None => return refused("it needs an https address"),
+            Some(_) if key.proxy.is_some() => return refused("it does not work through a proxy"),
+            Some(_) if key.socket.is_some() => return refused("it does not use Unix sockets"),
+            Some(tls) => h3_client::quic_config(&*self.tls_config(tls, s)?)?,
+        };
+        let mut timing = Timing::default();
+        let addresses = look_up(&url.host, port, &mut timing).await?;
+        let start = Instant::now();
+        let connect = |address| h3_client::connect(address, &url.host, tls.clone());
+        let connection = race(&addresses, connect).await.map_err(|source| {
+            let host = url.host.clone();
+            match source.kind() {
+                io::ErrorKind::InvalidData => Error::Tls { host, source },
+                _ => Error::Connect {
+                    address: format!("{host}:{port}"),
+                    source,
+                },
+            }
+        })?;
+        // QUIC does both in one go.
+        timing.tls = Some(start.elapsed());
+        let remote = Some(connection.remote_address());
+        let sender = h3_client::handshake(connection.clone()).await?;
+        Ok(Connection {
+            wire: Wire::H3(sender, connection),
+            key,
+            forward_proxy: None,
+            timing,
+            remote,
+            reused: false,
+            tls: Some("TLSv1.3".into()),
         })
     }
 
@@ -238,17 +285,9 @@ impl Pool {
             timing.connect = Some(start.elapsed());
             stream
         } else {
+            let addresses = look_up(host, dial_port, &mut timing).await?;
             let start = Instant::now();
-            let addresses: Vec<_> = tokio::net::lookup_host((host, dial_port))
-                .await
-                .map_err(|source| Error::Dns {
-                    host: host.into(),
-                    source,
-                })?
-                .collect();
-            timing.dns = Some(start.elapsed());
-            let start = Instant::now();
-            let connected = dial(&addresses).await;
+            let connected = race(&addresses, TcpStream::connect).await;
             let tcp = connected.map_err(failed(format!("{host}:{dial_port}")))?;
             timing.connect = Some(start.elapsed());
             tcp.set_nodelay(true)?;
@@ -319,16 +358,32 @@ async fn dial_socket(_: &str) -> io::Result<Stream> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+async fn look_up(host: &str, port: u16, timing: &mut Timing) -> Result<Vec<SocketAddr>, Error> {
+    let start = Instant::now();
+    let found = tokio::net::lookup_host((host, port)).await;
+    let found = found.map_err(|source| Error::Dns {
+        host: host.into(),
+        source,
+    })?;
+    timing.dns = Some(start.elapsed());
+    Ok(found.collect())
+}
+
 /// Tries every address, starting the next one early when the first is slow.
-async fn dial(addresses: &[SocketAddr]) -> io::Result<TcpStream> {
+async fn race<T, F>(addresses: &[SocketAddr], connect: impl Fn(SocketAddr) -> F) -> io::Result<T>
+where
+    F: std::future::Future<Output = io::Result<T>>,
+{
     let mut attempts = FuturesUnordered::new();
     for (i, address) in addresses.iter().enumerate() {
-        attempts.push(TcpStream::connect(*address));
+        attempts.push(connect(*address));
         let more = i + 1 < addresses.len();
         loop {
             tokio::select! {
                 result = attempts.next() => match result {
                     Some(Ok(stream)) => return Ok(stream),
+                    // The server is there, but its certificate is not good.
+                    Some(Err(e)) if e.kind() == io::ErrorKind::InvalidData => return Err(e),
                     Some(Err(e)) if attempts.is_empty() && !more => return Err(e),
                     Some(Err(_)) if attempts.is_empty() => break,
                     _ => {}
@@ -347,10 +402,24 @@ impl Connection {
     fn is_alive(&mut self) -> bool {
         match &mut self.wire {
             Wire::H1(h) => h.is_alive(),
+            Wire::H3(_, connection) => connection.close_reason().is_none(),
             Wire::H2(h) => {
                 let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
                 !matches!(h.poll_ready(&mut cx), std::task::Poll::Ready(Err(_)))
             }
+        }
+    }
+
+    /// The same connection for other requests, which may use it while it is busy.
+    fn share(&self, wire: Wire) -> Self {
+        Self {
+            wire,
+            key: self.key.clone(),
+            forward_proxy: None,
+            timing: Timing::default(),
+            remote: self.remote,
+            reused: true,
+            tls: self.tls.clone(),
         }
     }
 
@@ -382,18 +451,14 @@ impl Connection {
             Wire::H2(sender) => {
                 exchange.version = "HTTP/2";
                 let sender = sender.clone();
-                // Other requests may share this connection while it is busy.
-                let copy = Connection {
-                    wire: Wire::H2(sender.clone()),
-                    key: self.key.clone(),
-                    forward_proxy: None,
-                    timing: Timing::default(),
-                    remote: self.remote,
-                    reused: true,
-                    tls: self.tls.clone(),
-                };
-                pool.put(copy);
+                pool.put(self.share(Wire::H2(sender.clone())));
                 return h2_client::run(sender, request, exchange, events).await;
+            }
+            Wire::H3(sender, connection) => {
+                exchange.version = "HTTP/3";
+                let (sender, connection) = (sender.clone(), connection.clone());
+                pool.put(self.share(Wire::H3(sender.clone(), connection)));
+                return h3_client::run(sender, request, exchange, events).await;
             }
         };
         pool.put(self);

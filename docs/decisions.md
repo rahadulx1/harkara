@@ -76,6 +76,11 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - Captured requests become a new collection when the capture stops. Quitting the app during a capture loses them.
 - Load tests in the window have no data file. Both tools take the variables as they are at the start.
 
+## HTTP/3
+
+- HTTP/3 uses `quinn` and `h3`, which is still at version 0.0.x. It is only used when a request asks for it (`protocolVersion: http3`, unknown to Postman) and never falls back to HTTP/2. "Automatic" chooses between HTTP/1.1 and HTTP/2.
+- It does not work through proxies. A server that does not answer is given up after 10 seconds.
+
 ## Connection tabs
 
 - WebSocket, Socket.IO, MQTT and gRPC open in tabs of their own. They are kept with the open tabs, not in collections, because the v2.1 format has no place for them. An MQTT password typed there is stored as plain text in the local database.
@@ -141,6 +146,5 @@ times have not been measured.
 
 ## Not built yet
 
-- Phase 7: HTTP/3.
 - Release: installers, signing, updates, crash reports, benchmarks in CI.
 - Window: drag and drop, multiple selection, side-by-side layout.

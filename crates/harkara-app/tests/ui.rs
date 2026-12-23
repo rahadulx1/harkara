@@ -892,3 +892,17 @@ fn a_mock_server_and_a_load_test_run_in_tabs(cx: &mut TestAppContext) {
     ui.click("tool-run");
     ui.until("it ends", |w, _| status(w).contains("requests/s"));
 }
+
+#[gpui_kit::test]
+fn the_http_version_is_chosen_in_the_settings(cx: &mut TestAppContext) {
+    let (_runtime, host, log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.fill("url", &format!("http://{host}/x"));
+    ui.click("section-settings");
+    ui.click("http3");
+    ui.click("send");
+    // The test server only speaks plain HTTP, so the choice shows in the message.
+    ui.wait_for("Could not send the request: HTTP/3 error: it needs an https address");
+    assert!(log.lock().unwrap().is_empty());
+}

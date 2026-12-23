@@ -111,6 +111,7 @@ pub(crate) fn config(
     config.alpn_protocols = match s.version {
         HttpVersion::Http1 => vec![b"http/1.1".to_vec()],
         HttpVersion::Http2 => vec![b"h2".to_vec()],
+        HttpVersion::Http3 => vec![b"h3".to_vec()],
         HttpVersion::Auto => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
     };
     Ok(config)

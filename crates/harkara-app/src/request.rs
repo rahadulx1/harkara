@@ -261,6 +261,14 @@ const AUTH: &[AuthKind] = &[
 ];
 
 /// Key, label, value when not set.
+/// Values of `protocolVersion`. Postman does not know the last one.
+const VERSIONS: [(&str, &str); 4] = [
+    ("http1", "HTTP/1.1"),
+    ("http2", "HTTP/2"),
+    ("auto", "Automatic"),
+    ("http3", "HTTP/3"),
+];
+
 const SETTINGS: [(&str, &str, bool); 7] = [
     ("strictSSL", "Verify the server certificate", true),
     ("followRedirects", "Follow redirects", true),
@@ -1427,11 +1435,34 @@ impl RequestTab {
                 }))
         });
         let rows: Vec<_> = rows.collect();
+        let current = self.draft.behavior.get("protocolVersion");
+        let current = current.and_then(Value::as_str).unwrap_or("http1");
+        let versions = VERSIONS.into_iter().map(|(value, label)| {
+            Button::new(value)
+                .xsmall()
+                .ghost()
+                .label(label)
+                .selected(current == value)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let behavior = &mut this.draft.behavior;
+                    behavior.insert("protocolVersion".into(), value.into());
+                    this.edited(cx);
+                }))
+        });
+        let versions: Vec<_> = versions.collect();
         div()
             .p_3()
             .flex()
             .flex_col()
             .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child("HTTP version")
+                    .children(versions),
+            )
             .children(rows)
             .into_any_element()
     }

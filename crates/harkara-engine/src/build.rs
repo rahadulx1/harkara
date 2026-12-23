@@ -282,6 +282,7 @@ pub fn build(
     let settings = http::Settings {
         version: match behavior["protocolVersion"].as_str() {
             Some("http2") => HttpVersion::Http2,
+            Some("http3") => HttpVersion::Http3,
             Some("auto") => HttpVersion::Auto,
             _ => HttpVersion::Http1,
         },
