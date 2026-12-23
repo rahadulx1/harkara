@@ -3,6 +3,7 @@
 pub mod code;
 pub mod curl;
 mod data;
+pub mod docs;
 mod environment;
 mod import;
 mod postman;

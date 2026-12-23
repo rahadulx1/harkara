@@ -1,6 +1,6 @@
 //! Reading collections, environments and data files.
 
-use harkara_formats::{import_collection, parse_data, Environment};
+use harkara_formats::{import, parse_data, Environment};
 use harkara_model::Collection;
 use harkara_vars::Scope;
 use serde_json::{json, Value};
@@ -11,8 +11,16 @@ pub fn read(path: &Path) -> Result<String, String> {
 }
 
 pub fn collection(path: &Path) -> Result<Collection, String> {
-    let (collection, report) = import_collection(&read(path)?)
-        .map_err(|e| format!("could not load {}: {e}", path.display()))?;
+    let mut found =
+        import(&read(path)?).map_err(|e| format!("could not load {}: {e}", path.display()))?;
+    if found.collections.len() != 1 {
+        let n = found.collections.len();
+        return Err(format!(
+            "{} holds {n} collections; one is needed",
+            path.display()
+        ));
+    }
+    let (collection, report) = found.collections.remove(0);
     for w in report.warnings {
         eprintln!("warning: {}: {}", w.path, w.message);
     }

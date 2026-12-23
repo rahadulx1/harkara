@@ -527,10 +527,10 @@ fn the_active_tab_stays_in_view(cx: &mut TestAppContext) {
     ui.act(|_, _| ());
     ui.act(|w, _| {
         let tabs = w.find_all_by_role(gpui_kit::Role::Tab);
-        let hosts = tabs
+        let mut hosts = tabs
             .iter()
             .filter(|t| t.label().is_some_and(|l| l.contains("long-host")));
-        let last = hosts.last().unwrap();
+        let last = hosts.next_back().unwrap();
         assert!(last.label().unwrap().contains("/14"), "{:?}", last.label());
         assert!(last.bounds().right() <= w.find("new-tab").bounds().left() + gpui_kit::px(8.));
     });

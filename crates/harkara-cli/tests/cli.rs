@@ -260,3 +260,90 @@ async fn bail_and_folder_limit_the_run() {
     f.harkara(&["run", "c.json", "--folder", "B"]).await;
     assert_eq!(f.paths(), ["/a", "/b"]);
 }
+
+#[tokio::test]
+async fn load_reports_times_and_errors() {
+    let f = Fixture::new().await;
+    f.collection(json!([{"name": "A", "request": "http://{{host}}/a"}, {"name": "B", "request": "http://{{host}}/status/500"}]));
+    let (code, out, err) = f
+        .harkara(&[
+            "load",
+            "c.json",
+            "--users",
+            "3",
+            "--duration",
+            "1",
+            "--profile",
+            "spike",
+        ])
+        .await;
+    assert_eq!(code, 0, "{err}");
+    for part in ["requests/s", "p50", "p99", "A", "B", "100.0%", "50.0%"] {
+        assert!(out.contains(part), "{part}\n{out}");
+    }
+    let (code, _, err) = f
+        .harkara(&[
+            "load",
+            "c.json",
+            "--duration",
+            "1",
+            "--max-error-rate",
+            "10",
+        ])
+        .await;
+    assert_eq!(code, 1);
+    assert!(err.contains("error rate"), "{err}");
+}
+
+#[tokio::test]
+async fn docs_are_written_in_the_format_of_the_file_name() {
+    let f = Fixture::new().await;
+    f.collection(json!([{"name": "A", "request": "http://{{host}}/a"}]));
+    assert_eq!(f.harkara(&["docs", "c.json", "-o", "d.html"]).await.0, 0);
+    assert!(read(&f.path("d.html")).contains("<title>My API</title>"));
+    let (_, out, _) = f.harkara(&["docs", "c.json"]).await;
+    assert!(out.starts_with("# My API"));
+}
+
+#[tokio::test]
+async fn mock_serves_examples_until_it_is_stopped() {
+    use std::io::{BufRead, Read, Write};
+    let f = Fixture::new().await;
+    f.collection(json!([{"name": "A", "request": "http://x/a", "response": [{"name": "ok", "code": 202, "body": "hi", "originalRequest": {"method": "GET", "url": "http://x/a"}}]}]));
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_harkara"))
+        .args(["mock", "c.json", "--port", "0"])
+        .current_dir(f.dir.path())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let host = line.trim().rsplit("http://").next().unwrap().to_owned();
+    let mut s = std::net::TcpStream::connect(host).unwrap();
+    s.write_all(b"GET /a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    line.clear();
+    out.read_line(&mut line).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(
+        answer.starts_with("HTTP/1.1 202") && answer.ends_with("hi"),
+        "{answer}"
+    );
+    assert!(
+        line.contains("GET /a") && line.contains("202") && line.contains("ok"),
+        "{line}"
+    );
+}
+
+#[tokio::test]
+async fn openapi_files_can_be_run_directly() {
+    let f = Fixture::new().await;
+    f.write("api.yaml", format!("openapi: 3.0.0\ninfo: {{title: T}}\nservers: [{{url: 'http://{}'}}]\npaths: {{/x: {{get: {{}}}}}}\n", f.host));
+    let (code, _, err) = f.harkara(&["run", "api.yaml"]).await;
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(f.paths(), ["/x"]);
+}

@@ -3,7 +3,13 @@ mod report;
 mod terminal;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use harkara_engine::{items, run, send_item, RunEvent, RunOptions, Session};
+use harkara_engine::{
+    items,
+    load::{run_load, LoadOptions, Profile},
+    run, send_item, RunEvent, RunOptions, Session,
+};
+use harkara_formats::docs;
+use harkara_mock::{Mock, Served};
 use harkara_model::Collection;
 use harkara_vars::{Scope, ScopeKind};
 use report::Report;
@@ -11,6 +17,7 @@ use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use terminal::{console, printable, Terminal};
 
@@ -31,6 +38,73 @@ enum Command {
     Send(Box<SendArgs>),
     /// Run a collection and its tests
     Run(Box<RunArgs>),
+    /// Run a collection with many users at once and measure response times
+    Load(Box<LoadArgs>),
+    /// Answer requests on this computer with the saved examples of a collection
+    Mock(MockArgs),
+    /// Write documentation of a collection
+    Docs(DocsArgs),
+}
+
+#[derive(Args)]
+struct LoadArgs {
+    /// Collection file
+    collection: PathBuf,
+    #[command(flatten)]
+    common: Common,
+    /// Users at the same time
+    #[arg(short, long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..=10_000))]
+    users: u32,
+    /// Length of the test, in seconds
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..))]
+    duration: u32,
+    /// How the number of users changes
+    #[arg(short, long, value_enum, default_value = "fixed")]
+    profile: LoadProfile,
+    /// Pause between the requests of a user, in milliseconds
+    #[arg(long, value_name = "MS", default_value_t = 0)]
+    delay_request: u64,
+    /// Run only this folder or request. Can be repeated
+    #[arg(long)]
+    folder: Vec<String>,
+    /// Data for iterations (JSON or CSV)
+    #[arg(short = 'd', long, value_name = "FILE")]
+    iteration_data: Option<PathBuf>,
+    /// Exit with 1 when more than this percentage of requests fail
+    #[arg(long, value_name = "PERCENT")]
+    max_error_rate: Option<f64>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum LoadProfile {
+    Fixed,
+    RampUp,
+    Spike,
+    Peak,
+}
+
+#[derive(Args)]
+struct MockArgs {
+    /// Collection file
+    collection: PathBuf,
+    /// Environment file
+    #[arg(short, long, value_name = "FILE")]
+    environment: Option<PathBuf>,
+    /// Port on this computer. 0 picks a free one
+    #[arg(short, long, default_value_t = 4010)]
+    port: u16,
+    /// Wait before each answer, in milliseconds
+    #[arg(long, value_name = "MS", default_value_t = 0)]
+    delay: u64,
+}
+
+#[derive(Args)]
+struct DocsArgs {
+    /// Collection file
+    collection: PathBuf,
+    /// File to write: .html, or anything else for Markdown. Prints Markdown without it
+    #[arg(short, long, value_name = "FILE")]
+    output: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -119,7 +193,7 @@ enum Color {
 
 #[derive(Args)]
 struct RunArgs {
-    /// Collection file (Postman v2.0 or v2.1)
+    /// Collection file (Postman, OpenAPI, Insomnia, HAR or WSDL)
     collection: PathBuf,
     #[command(flatten)]
     common: Common,
@@ -171,6 +245,9 @@ async fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Send(a) => send(*a).await,
         Command::Run(a) => run_collection(*a).await,
+        Command::Load(a) => load(*a).await,
+        Command::Mock(a) => mock(a).await,
+        Command::Docs(a) => docs(a),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -376,6 +453,114 @@ async fn run_collection(a: RunArgs) -> Result<bool, String> {
         }
     }
     Ok(summary.failures() == 0 || a.suppress_exit_code)
+}
+
+async fn load(a: LoadArgs) -> Result<bool, String> {
+    let collection = input::collection(&a.collection)?;
+    let first = session(&a.common)?;
+    let data = a.iteration_data.as_deref().map(input::data).transpose()?;
+    let options = LoadOptions {
+        users: a.users as usize,
+        duration: Duration::from_secs(a.duration.into()),
+        profile: match a.profile {
+            LoadProfile::Fixed => Profile::Fixed,
+            LoadProfile::RampUp => Profile::RampUp,
+            LoadProfile::Spike => Profile::Spike,
+            LoadProfile::Peak => Profile::Peak,
+        },
+        delay: Duration::from_millis(a.delay_request),
+        folders: a.folder,
+        data: data.unwrap_or_default(),
+    };
+    // Users share connections but not cookies.
+    let new = || {
+        let mut s = Session::sharing(first.client.clone(), Default::default());
+        s.settings = first.settings.clone();
+        s.variables = first.variables.clone();
+        s
+    };
+    let r = run_load(&collection, &options, new).await?;
+    let mut table = format!(
+        "{} requests in {:.1} s, {:.1} requests/s\n\n{:<32} {:>9} {:>8} {:>9} {:>9} {:>9} {:>9} {:>9}  failed tests\n",
+        r.total.requests, r.elapsed.as_secs_f64(), r.per_second(),
+        "", "requests", "errors", "avg ms", "p50", "p90", "p95", "p99"
+    );
+    for s in r.items.iter().chain([&r.total]) {
+        let name: String = printable(&s.name).chars().take(32).collect();
+        let times = [
+            s.average(),
+            s.percentile(50.0),
+            s.percentile(90.0),
+            s.percentile(95.0),
+            s.percentile(99.0),
+        ];
+        table += &format!(
+            "{name:<32} {:>9} {:>7.1}%",
+            s.requests,
+            s.error_rate() * 100.0
+        );
+        for t in times {
+            table += &format!(" {t:>9.1}");
+        }
+        table += &format!("  {}\n", s.failed_tests);
+    }
+    print(&table)?;
+    let rate = r.total.error_rate() * 100.0;
+    match a.max_error_rate {
+        Some(max) if rate > max => {
+            eprintln!("error: the error rate of {rate:.1}% is above {max}%");
+            Ok(false)
+        }
+        _ => Ok(true),
+    }
+}
+
+async fn mock(a: MockArgs) -> Result<bool, String> {
+    let collection = input::collection(&a.collection)?;
+    let mut variables = harkara_vars::Variables::default();
+    *variables.scope_mut(ScopeKind::Environment) = input::scope(a.environment.as_deref(), &[])?;
+    let mock = Mock::new(&collection, variables, Duration::from_millis(a.delay));
+    if mock.is_empty() {
+        return Err("the collection has no saved examples to answer with".into());
+    }
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", a.port))
+        .await
+        .map_err(|e| format!("could not listen on port {}: {e}", a.port))?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    print(&format!(
+        "Serving {} examples on http://{address}\n",
+        mock.len()
+    ))?;
+    let log = |s: &Served| {
+        let example = s.example.as_deref().unwrap_or("no example fits");
+        let line = format!("{} {} -> {} {example}", s.method, s.path, s.code);
+        let _ = print(&(printable(&line).to_string() + "\n"));
+    };
+    harkara_mock::serve(listener, Arc::new(mock), Arc::new(log)).await;
+    Ok(true)
+}
+
+fn docs(a: DocsArgs) -> Result<bool, String> {
+    let collection = input::collection(&a.collection)?;
+    let is_html = |p: &PathBuf| {
+        p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("html"))
+    };
+    match &a.output {
+        Some(path) if is_html(path) => write(path, &docs::html(&collection))?,
+        Some(path) => write(path, &docs::markdown(&collection))?,
+        None => print(&docs::markdown(&collection))?,
+    }
+    Ok(true)
+}
+
+/// Prints at once. A closed pipe, as in `harkara docs ... | head`, is not a failure.
+fn print(text: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.to_string()),
+        _ => Ok(()),
+    }
 }
 
 fn write(path: &Path, content: &str) -> Result<(), String> {

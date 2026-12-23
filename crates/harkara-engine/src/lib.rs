@@ -1,6 +1,7 @@
 //! The request pipeline and the collection runner.
 
 mod build;
+pub mod load;
 pub mod oauth2;
 mod prepare;
 mod runner;

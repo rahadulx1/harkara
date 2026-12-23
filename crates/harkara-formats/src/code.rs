@@ -91,7 +91,7 @@ fn plan(r: &Request) -> Plan {
                 authorize(format!("Bearer {}", a.get("accessToken")));
             }
             "apikey" if a.get("in") == "query" => {
-                url.query.push(Param::new(&a.get("key"), a.get("value")));
+                url.query.push(Param::new(a.get("key"), a.get("value")));
             }
             "apikey" => headers.push((a.get("key"), a.get("value"))),
             other => {

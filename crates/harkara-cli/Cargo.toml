@@ -13,6 +13,7 @@ clap = { version = "4", features = ["derive"] }
 harkara-engine = { version = "0.1.0", path = "../harkara-engine" }
 harkara-formats = { version = "0.1.0", path = "../harkara-formats" }
 harkara-http = { version = "0.1.0", path = "../harkara-http" }
+harkara-mock = { version = "0.1.0", path = "../harkara-mock" }
 harkara-model.workspace = true
 harkara-vars.workspace = true
 serde_json.workspace = true
