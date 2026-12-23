@@ -9,6 +9,7 @@ use harkara_engine::{
     run, send_item, RunEvent, RunOptions, Session,
 };
 use harkara_formats::docs;
+use harkara_http::ClientCert;
 use harkara_mock::{Mock, Served};
 use harkara_model::Collection;
 use harkara_vars::{Scope, ScopeKind};
@@ -139,12 +140,18 @@ struct Common {
     /// Refuse to read files outside the working folder
     #[arg(long)]
     no_insecure_file_read: bool,
-    /// Client certificate (PEM)
-    #[arg(long, value_name = "FILE", requires = "ssl_client_key")]
+    /// Client certificate for every host (PEM or PFX)
+    #[arg(long, value_name = "FILE")]
     ssl_client_cert: Option<PathBuf>,
-    /// Private key of the client certificate (PEM)
+    /// Private key of the client certificate, if it is in its own file (PEM)
     #[arg(long, value_name = "FILE", requires = "ssl_client_cert")]
     ssl_client_key: Option<PathBuf>,
+    /// Passphrase of a PFX client certificate
+    #[arg(long, value_name = "TEXT", requires = "ssl_client_cert")]
+    ssl_client_passphrase: Option<String>,
+    /// Client certificates for some hosts, as a Newman certificate list (JSON)
+    #[arg(long, value_name = "FILE")]
+    ssl_client_cert_list: Option<PathBuf>,
     /// More CA certificates to trust (PEM)
     #[arg(long, value_name = "FILE")]
     ssl_extra_ca_certs: Option<PathBuf>,
@@ -276,8 +283,16 @@ fn session(c: &Common) -> Result<Session, String> {
     if let Some(dir) = &c.working_dir {
         s.working_dir = dir.clone();
     }
-    if let (Some(cert), Some(key)) = (&c.ssl_client_cert, &c.ssl_client_key) {
-        s.client_cert_pem = Some((input::read(cert)?, input::read(key)?));
+    if let Some(list) = &c.ssl_client_cert_list {
+        s.client_certs = input::certificates(list)?;
+    }
+    if let Some(cert) = &c.ssl_client_cert {
+        let passphrase = c.ssl_client_passphrase.as_deref().unwrap_or_default();
+        let cert = ClientCert::from_files("*", cert, c.ssl_client_key.as_deref(), passphrase);
+        if let Err(e) = &cert.identity {
+            return Err(e.clone());
+        }
+        s.client_certs.push(cert);
     }
     s.extra_ca_pem = c
         .ssl_extra_ca_certs

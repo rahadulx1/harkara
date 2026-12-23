@@ -15,7 +15,7 @@ pub struct Settings {
     pub script_timeout: Option<Duration>,
     pub proxy: Option<Proxy>,
     pub extra_ca_pem: Option<String>,
-    pub client_cert_pem: Option<(String, String)>,
+    pub client_certs: Vec<http::ClientCert>,
     /// Base for relative file paths in request bodies.
     pub working_dir: PathBuf,
     /// Allow bodies to read files outside `working_dir`.
@@ -31,7 +31,7 @@ impl Default for Settings {
             script_timeout: None,
             proxy: None,
             extra_ca_pem: None,
-            client_cert_pem: None,
+            client_certs: vec![],
             working_dir: PathBuf::from("."),
             allow_outside_files: true,
         }
@@ -214,7 +214,7 @@ pub fn build(
         },
         verify_tls: flag("strictSSL", s.verify_tls),
         extra_ca_pem: s.extra_ca_pem.clone(),
-        client_cert_pem: s.client_cert_pem.clone(),
+        client_certs: s.client_certs.clone(),
         proxy: s.proxy.clone(),
         follow_redirects: flag("followRedirects", s.follow_redirects),
         max_redirects: behavior["maxRedirects"].as_u64().map_or(10, |n| n as usize),

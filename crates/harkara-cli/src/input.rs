@@ -1,6 +1,7 @@
 //! Reading collections, environments and data files.
 
 use harkara_formats::{import, parse_data, Environment};
+use harkara_http::ClientCert;
 use harkara_model::Collection;
 use harkara_vars::Scope;
 use serde_json::{json, Value};
@@ -8,6 +9,29 @@ use std::path::Path;
 
 pub fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))
+}
+
+/// Reads `[{matches: ["https://host/*"], cert: {src}, key: {src}, pfx: {src}, passphrase}]`.
+pub fn certificates(path: &Path) -> Result<Vec<ClientCert>, String> {
+    let bad = |e: String| format!("could not load {}: {e}", path.display());
+    let list: Value = serde_json::from_str(&read(path)?).map_err(|e| bad(e.to_string()))?;
+    let list = list
+        .as_array()
+        .ok_or_else(|| bad("it is not a list".into()))?;
+    let mut found = vec![];
+    for entry in list {
+        let file = |k: &str| entry[k]["src"].as_str().map(Path::new);
+        let cert = file("pfx").or(file("cert"));
+        let cert = cert.ok_or_else(|| bad("an entry has no cert.src or pfx.src".into()))?;
+        let passphrase = entry["passphrase"].as_str().unwrap_or_default();
+        for pattern in entry["matches"].as_array().into_iter().flatten() {
+            let pattern = pattern.as_str().unwrap_or_default();
+            let host = pattern.split_once("://").map_or(pattern, |(_, rest)| rest);
+            let host = host.split('/').next().unwrap_or_default();
+            found.push(ClientCert::from_files(host, cert, file("key"), passphrase));
+        }
+    }
+    Ok(found)
 }
 
 pub fn collection(path: &Path) -> Result<Collection, String> {

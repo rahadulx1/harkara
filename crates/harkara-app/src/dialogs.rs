@@ -496,6 +496,7 @@ impl Harkara {
             dialog
                 .title(title("Vault"))
                 .w(px(560.))
+                .child(div().flex().flex_col().gap_3()
                 .child(
                     div().text_sm().text_color(muted).child(
                         "Secrets are encrypted, stay on this computer and are never exported. Use one with {{vault:name}}.",
@@ -526,7 +527,7 @@ impl Harkara {
                         .max_h(px(180.))
                         .overflow_y_scroll()
                         .children(collections),
-                )
+                ))
         });
     }
 
@@ -543,7 +544,35 @@ impl Harkara {
                 this.change_setting("timeoutMs", json!(ms), cx);
             }
         }));
+        let field = |hint: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(hint))
+        };
+        let certificate = [
+            ("cert-host", "Host", field("api.example.com", window, cx)),
+            (
+                "cert-file",
+                "Certificate file",
+                field("/path/client.pem or .pfx", window, cx),
+            ),
+            ("cert-key", "Key file", field("/path/key.pem", window, cx)),
+        ];
+        let ca = self.settings["extraCa"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let ca = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("/path/ca.pem")
+                .default_value(ca)
+        });
+        let ca_changes = Rc::new(cx.subscribe(&ca, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let path = input.read(cx).value().trim().to_owned();
+                this.change_setting("extraCa", path.into(), cx);
+            }
+        }));
         window.open_dialog(cx, move |dialog, _, cx| {
+            let _ = &ca_changes;
             // The subscription lives as long as the dialog.
             let _ = &changes;
             let settings = app.read(cx).settings.clone();
@@ -573,7 +602,62 @@ impl Harkara {
                         })
                 },
             );
-            dialog.title(title("Settings")).w(px(480.)).child(
+            let known = settings["clientCertificates"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let certificates = known.iter().enumerate().map(|(i, c)| {
+                let (app, host) = (app.clone(), c["host"].as_str().unwrap_or_default());
+                let mut rest = known.clone();
+                rest.remove(i);
+                let file = c["cert"].as_str().unwrap_or_default();
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().truncate().child(format!("{host}: {file}")))
+                    .child(
+                        action_button(
+                            ("cert-remove", i),
+                            IconName::Trash,
+                            format!("Remove {host}"),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let rest = json!(rest);
+                            app.update(cx, |a, cx| {
+                                a.change_setting("clientCertificates", rest, cx)
+                            });
+                        }),
+                    )
+            });
+            let certificates: Vec<_> = certificates.collect();
+            let inputs = certificate.iter().map(|(id, label, input)| {
+                div()
+                    .flex_1()
+                    .child(Input::new(input).small().id(*id).aria_label(*label))
+            });
+            let inputs: Vec<_> = inputs.collect();
+            let (adder, typed) = (app.clone(), certificate.clone());
+            let add =
+                Button::new("cert-add")
+                    .small()
+                    .label("Add")
+                    .on_click(move |_, window, cx| {
+                        let [host, cert, key] =
+                            [0, 1, 2].map(|i: usize| typed[i].2.read(cx).value().trim().to_owned());
+                        if host.is_empty() || cert.is_empty() {
+                            return;
+                        }
+                        let mut all = known.clone();
+                        all.push(json!({"host": host, "cert": cert, "key": key}));
+                        adder.update(cx, |a, cx| {
+                            a.change_setting("clientCertificates", json!(all), cx)
+                        });
+                        for (.., input) in &typed {
+                            input.update(cx, |s, cx| s.set_value("", window, cx));
+                        }
+                    });
+            dialog.title(title("Settings")).w(px(640.)).child(
                 div()
                     .flex()
                     .flex_col()
@@ -600,6 +684,24 @@ impl Harkara {
                                 ),
                             ),
                     )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child("Extra CA certificates")
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&ca)
+                                        .small()
+                                        .id("extra-ca")
+                                        .aria_label("Extra CA certificates"),
+                                ),
+                            ),
+                    )
+                    .child("Client certificates")
+                    .children(certificates)
+                    .child(div().flex().gap_2().children(inputs).child(add))
                     .child(
                         div()
                             .flex()

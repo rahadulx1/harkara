@@ -17,7 +17,13 @@ pub use multipart::Multipart;
 
 use connect::{Connection, Pool};
 use harkara_model::url::{resolve_relative, Url, WireUrl};
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration, time::Instant};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+    time::Instant,
+};
 
 pub type Headers = Vec<(String, String)>;
 
@@ -101,13 +107,70 @@ pub struct Proxy {
     pub bypass: Vec<String>,
 }
 
+/// A certificate that identifies the user to some hosts.
+#[derive(Clone)]
+pub struct ClientCert {
+    /// `host`, `host:port` or `*.domain`; the port is 443 when it is missing. `*` is every host.
+    pub host: String,
+    /// Certificate chain and private key in PEM, or why they could not be read. The error only
+    /// matters to requests that need this certificate.
+    pub identity: Result<(String, String), String>,
+}
+
+impl std::fmt::Debug for ClientCert {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ClientCert({})", self.host)
+    }
+}
+
+impl ClientCert {
+    /// Reads PEM files, or a `.pfx` or `.p12` file that also holds the key.
+    pub fn from_files(host: &str, cert: &Path, key: Option<&Path>, passphrase: &str) -> Self {
+        let read =
+            |p: &Path| std::fs::read(p).map_err(|e| format!("could not read {}: {e}", p.display()));
+        let text = |p: &Path| {
+            String::from_utf8(read(p)?).map_err(|_| format!("{} is not a PEM file", p.display()))
+        };
+        let extension = cert.extension().unwrap_or_default().to_ascii_lowercase();
+        let identity = if extension == "pfx" || extension == "p12" {
+            read(cert).and_then(|data| {
+                tls::read_pfx(&data, passphrase).map_err(|e| format!("{}: {e}", cert.display()))
+            })
+        } else {
+            // Both may be in one file.
+            text(cert).and_then(|c| Ok((c, text(key.unwrap_or(cert))?)))
+        };
+        Self {
+            host: host.into(),
+            identity,
+        }
+    }
+
+    pub(crate) fn matches(&self, host: &str, port: u16) -> bool {
+        if self.host == "*" {
+            return true;
+        }
+        let (name, wanted) = match self.host.rsplit_once(':') {
+            Some((name, p)) if p.bytes().all(|b| b.is_ascii_digit()) => (name, p.parse().ok()),
+            _ => (self.host.as_str(), Some(443)),
+        };
+        let name = name.to_ascii_lowercase();
+        let host = host.to_ascii_lowercase();
+        let fits = match name.strip_prefix("*.") {
+            Some(domain) => host.strip_suffix(domain).is_some_and(|h| h.ends_with('.')),
+            None => host == name,
+        };
+        fits && wanted == Some(port)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub version: HttpVersion,
     pub verify_tls: bool,
     pub extra_ca_pem: Option<String>,
-    /// Certificate chain and private key.
-    pub client_cert_pem: Option<(String, String)>,
+    /// The first one that matches the host is used.
+    pub client_certs: Vec<ClientCert>,
     pub proxy: Option<Proxy>,
     pub follow_redirects: bool,
     pub max_redirects: usize,
@@ -127,7 +190,7 @@ impl Default for Settings {
             version: HttpVersion::default(),
             verify_tls: true,
             extra_ca_pem: None,
-            client_cert_pem: None,
+            client_certs: vec![],
             proxy: None,
             follow_redirects: true,
             max_redirects: 10,

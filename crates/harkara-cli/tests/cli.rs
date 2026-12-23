@@ -347,3 +347,18 @@ async fn openapi_files_can_be_run_directly() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(f.paths(), ["/x"]);
 }
+
+#[tokio::test]
+async fn certificate_lists_apply_to_their_hosts() {
+    let f = Fixture::new().await;
+    let entry = json!({"name": "a", "matches": ["https://127.0.0.1:1/*"], "cert": {"src": "none.pem"}, "key": {"src": "none.key"}});
+    std::fs::write(f.dir.path().join("certs.json"), json!([entry]).to_string()).unwrap();
+    let send = |url: &'static str| ["send", "--ssl-client-cert-list", "certs.json", url];
+    let (_, _, err) = f.harkara(&send("https://127.0.0.1:1/")).await;
+    assert!(err.contains("none.pem"), "{err}");
+    let (_, _, err) = f.harkara(&send("https://127.0.0.1:2/")).await;
+    assert!(
+        err.starts_with("error: ") && !err.contains("none.pem"),
+        "{err}"
+    );
+}

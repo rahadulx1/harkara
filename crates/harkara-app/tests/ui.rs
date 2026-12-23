@@ -423,6 +423,24 @@ fn turning_off_certificate_checks_shows_a_warning(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn client_certificates_can_be_added(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.click("settings");
+    ui.fill("cert-host", "127.0.0.1:1");
+    ui.fill("cert-file", "/none/c.pem");
+    ui.click("cert-add");
+    ui.wait_for("Remove 127.0.0.1:1");
+    ui.press("escape");
+    ui.fill("url", "https://127.0.0.1:1/");
+    ui.click("send");
+    let text = std::fs::read_to_string("/none/c.pem").unwrap_err();
+    ui.wait_for(&format!(
+        "Could not send the request: certificate problem: could not read /none/c.pem: {text}"
+    ));
+}
+
+#[gpui_kit::test]
 fn opening_a_request_replaces_an_untouched_tab(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut ui = Ui::open(cx, dir.path());
@@ -583,5 +601,8 @@ fn secrets_can_be_added_to_the_vault(cx: &mut TestAppContext) {
     let text = ui
         .act(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
         .unwrap();
-    assert!(text.contains("vault:key") && !text.contains("hidden"), "{text}");
+    assert!(
+        text.contains("vault:key") && !text.contains("hidden"),
+        "{text}"
+    );
 }

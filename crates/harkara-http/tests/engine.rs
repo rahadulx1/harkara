@@ -1,5 +1,7 @@
 use echo_server::{start, Log};
-use harkara_http::{Client, CookieJar, Error, HttpVersion, Payload, Proxy, Request, Settings};
+use harkara_http::{
+    Client, ClientCert, CookieJar, Error, HttpVersion, Payload, Proxy, Request, Settings,
+};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -430,6 +432,31 @@ async fn http2_is_used_when_asked_for() {
     );
 }
 
+#[test]
+fn client_certificates_are_read_from_files() {
+    let file = |n: &str| {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(n)
+    };
+    let load = |cert: &str, key: Option<&str>, pass: &str| {
+        ClientCert::from_files("h", &file(cert), key.map(file).as_deref(), pass).identity
+    };
+    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    let der = |(cert, key): (String, String)| {
+        (
+            CertificateDer::from_pem_slice(cert.as_bytes()).unwrap(),
+            PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap(),
+        )
+    };
+    let pem = der(load("client.pem", Some("client-key.pem"), "").unwrap());
+    assert_eq!(der(load("client.pfx", None, "secret").unwrap()), pem);
+    assert!(load("client.pfx", None, "wrong").is_err());
+    assert!(load("missing.pem", Some("client-key.pem"), "")
+        .unwrap_err()
+        .contains("missing.pem"));
+}
+
 #[tokio::test]
 async fn client_certificates_are_sent() {
     let id = rcgen::generate_simple_self_signed(vec!["client".into()]).unwrap();
@@ -441,7 +468,30 @@ async fn client_certificates_are_sent() {
         ..Default::default()
     };
     assert!(Client::new().send(get(&url), &s, None).await.is_err());
-    s.client_cert_pem = Some((id.cert.pem(), id.signing_key.serialize_pem()));
+    let identity = (id.cert.pem(), id.signing_key.serialize_pem());
+    let port = url.rsplit_once(':').unwrap().1;
+    // Another host or port must not see who the user is.
+    for host in ["example.com", "localhost", "localhost:1", "*.localhost"] {
+        s.client_certs = vec![ClientCert {
+            host: host.into(),
+            identity: Ok(identity.clone()),
+        }];
+        assert!(
+            Client::new().send(get(&url), &s, None).await.is_err(),
+            "{host}"
+        );
+    }
+    let host = format!("localhost:{port}");
+    s.client_certs = vec![ClientCert {
+        host: host.clone(),
+        identity: Err("no such file".into()),
+    }];
+    let error = Client::new().send(get(&url), &s, None).await.unwrap_err();
+    assert!(error.to_string().contains("no such file"), "{error}");
+    s.client_certs = vec![ClientCert {
+        host,
+        identity: Ok(identity),
+    }];
     assert_eq!(
         Client::new()
             .send(get(&url), &s, None)

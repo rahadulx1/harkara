@@ -84,10 +84,14 @@ impl Pool {
             None => 80,
         };
         let proxy = s.proxy.as_ref().filter(|p| !bypassed(p, &url.host));
+        let client = s.client_certs.iter().filter(|_| secure);
+        let client = client.into_iter().find(|c| c.matches(&url.host, port));
+        let client = client.map(|c| c.identity.clone()).transpose();
+        let client = client.map_err(Error::Certificate)?;
         let tls = secure.then(|| TlsKey {
             verify: s.verify_tls,
             ca: s.extra_ca_pem.clone(),
-            client: s.client_cert_pem.clone(),
+            client,
             version: s.version,
         });
         let key = Key {
@@ -132,7 +136,7 @@ impl Pool {
         if let Some(c) = cache.get(key) {
             return Ok(c.clone());
         }
-        let config = Arc::new(tls::config(s)?);
+        let config = Arc::new(tls::config(s, key.client.as_ref())?);
         cache.insert(key.clone(), config.clone());
         Ok(config)
     }

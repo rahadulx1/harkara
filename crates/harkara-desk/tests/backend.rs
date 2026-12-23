@@ -704,3 +704,49 @@ async fn a_collection_needs_permission_to_use_the_vault() {
     let bytes = std::fs::read(dir.path().join("h.db")).unwrap();
     assert!(!bytes.windows(10).any(|w| w == b"top secret"));
 }
+
+#[tokio::test]
+async fn certificates_from_the_settings_are_used() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let cert = json!({"host": "127.0.0.1:1", "cert": "/none/c.pem", "key": "/none/k.pem"});
+    let mut errors = vec![];
+    for (settings, url) in [
+        (
+            json!({"clientCertificates": [cert]}),
+            "https://127.0.0.1:1/".to_owned(),
+        ),
+        (
+            json!({"clientCertificates": [cert]}),
+            format!("http://{host}/"),
+        ),
+        (
+            json!({"extraCa": "/none/ca.pem"}),
+            "https://127.0.0.1:1/".to_owned(),
+        ),
+    ] {
+        app.backend.send(Command::SaveSettings(settings));
+        app.backend.send(Command::Send {
+            tab: 1,
+            item_id: None,
+            item: json!({"name": "R", "request": url}),
+            environment: None,
+        });
+        errors.push(
+            app.wait(|e| {
+                if let Event::Sent { outcome, .. } = e {
+                    Some(outcome.execution.request_error.clone().unwrap_or_default())
+                } else {
+                    None
+                }
+            })
+            .await,
+        );
+    }
+    assert!(
+        errors[0].contains("c.pem") && errors[1].is_empty() && errors[2].contains("ca.pem"),
+        "{errors:?}"
+    );
+    assert_eq!(log.lock().unwrap().len(), 1);
+}

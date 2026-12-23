@@ -5,7 +5,7 @@ use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
 use harkara_engine::{items, oauth2, run, send_item, RunEvent, RunOptions, Session};
 use harkara_formats::{encode_component, export_v21, import, parse_data, Report};
-use harkara_http::{Client, CookieJar, Response};
+use harkara_http::{Client, ClientCert, CookieJar, Response};
 use harkara_model::{Auth, Collection, Fields, Node};
 use harkara_store::{
     empty_environment, HistoryEntry, KeySource, Place, SearchHit, Store, TreeRow, Vault,
@@ -14,7 +14,7 @@ use harkara_vars::{Scope, ScopeKind};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{mpsc, Arc},
     thread::JoinHandle,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -647,8 +647,11 @@ impl Worker {
                 item_id,
                 auth,
                 environment,
-            } => match self.resolved_auth(&auth, item_id.as_deref(), environment.as_deref()) {
-                Ok(auth) => self.get_token(tab, auth),
+            } => match self
+                .resolved_auth(&auth, item_id.as_deref(), environment.as_deref())
+                .and_then(|a| Ok((a, self.request_settings()?)))
+            {
+                Ok((auth, settings)) => self.get_token(tab, auth, settings),
                 Err(e) => self.emit(Event::Token {
                     tab,
                     result: Err(e.to_string()),
@@ -906,7 +909,7 @@ impl Worker {
         let owner = item_id.as_deref().map(|id| self.store.collection_of(id));
         let owner = owner.transpose()?;
         let before = self.scopes(owner.as_deref(), environment.as_deref())?;
-        let mut session = self.session(&before);
+        let mut session = self.session(&before)?;
         let text = collection.to_value().to_string();
         let secrets = self.prepare_secrets(
             &mut session,
@@ -1015,12 +1018,12 @@ impl Worker {
         Ok(auth.ok_or("there are no auth settings")?)
     }
 
-    fn get_token(&mut self, tab: u64, auth: Auth) {
+    fn get_token(&mut self, tab: u64, auth: Auth, settings: harkara_engine::Settings) {
         let (cancel, cancelled) = oneshot::channel();
         // Dropping the old sender ends the login it belongs to.
         self.logins.insert(tab, cancel);
         let (events, messages) = (self.events.clone(), self.messages.clone());
-        let (client, settings) = (self.client.clone(), self.settings.clone());
+        let client = self.client.clone();
         self.runtime.spawn(async move {
             let open = |url: &str| {
                 let _ = events.unbounded_send(Event::OpenUrl(url.into()));
@@ -1129,17 +1132,36 @@ impl Worker {
         Ok(secrets)
     }
 
+    /// The settings with certificates as the files are now, because they get renewed.
+    fn request_settings(&self) -> Result<harkara_engine::Settings, Failure> {
+        let mut settings = self.settings.clone();
+        let app = self.store.setting("app")?.unwrap_or_default();
+        for c in app["clientCertificates"].as_array().into_iter().flatten() {
+            let text = |k: &str| c[k].as_str().unwrap_or_default().trim();
+            let key = Some(text("key")).filter(|k| !k.is_empty()).map(Path::new);
+            let cert = ClientCert::from_files(text("host"), Path::new(text("cert")), key, "");
+            settings.client_certs.push(cert);
+        }
+        let ca = app["extraCa"].as_str().unwrap_or_default().trim();
+        if !ca.is_empty() {
+            let read = std::fs::read_to_string(ca);
+            settings.extra_ca_pem = Some(read.map_err(|e| format!("could not read {ca}: {e}"))?);
+        }
+        Ok(settings)
+    }
+
     /// A session with these variables, reused when one is free.
-    fn session(&mut self, scopes: &[Scope; 3]) -> Session {
+    fn session(&mut self, scopes: &[Scope; 3]) -> Result<Session, Failure> {
+        let settings = self.request_settings()?;
         let new = || Session::sharing(self.client.clone(), self.cookies.clone());
         let mut session = self.idle.pop().unwrap_or_else(new);
-        session.settings = self.settings.clone();
+        session.settings = settings;
         session.tokens = self.tokens.clone();
         session.variables = Default::default();
         for (kind, scope) in SCOPES.into_iter().zip(scopes) {
             *session.variables.scope_mut(kind) = scope.clone();
         }
-        session
+        Ok(session)
     }
 
     fn start_run(
@@ -1168,7 +1190,7 @@ impl Worker {
         // The run reads variables from the collection, so local values go in there.
         let values = before[1].to_values();
         collection.fields.insert("variable".into(), values);
-        let mut session = self.session(&before);
+        let mut session = self.session(&before)?;
         let text = collection.to_value().to_string();
         let secrets = self.prepare_secrets(
             &mut session,
