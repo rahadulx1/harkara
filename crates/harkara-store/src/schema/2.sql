@@ -1,0 +1,1 @@
+CREATE TABLE vault (name TEXT PRIMARY KEY, nonce BLOB NOT NULL, secret BLOB NOT NULL);

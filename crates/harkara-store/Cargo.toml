@@ -1,0 +1,21 @@
+[package]
+name = "harkara-store"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs = "1.20.0"
+base64.workspace = true
+harkara-formats = { version = "0.1.0", path = "../harkara-formats" }
+harkara-model.workspace = true
+harkara-vars.workspace = true
+keyring = "4.2.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde_json.workspace = true
+thiserror.workspace = true
+uuid = { version = "1.30.0", features = ["v4"] }
+zeroize = "1.9.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"
