@@ -76,7 +76,9 @@ impl Mask {
         }
         let mut out = String::with_capacity(s.len());
         for c in s.chars() {
-            let slot = (c as u32).checked_sub(Self::BASE).and_then(|i| self.0.get(i as usize));
+            let slot = (c as u32)
+                .checked_sub(Self::BASE)
+                .and_then(|i| self.0.get(i as usize));
             match slot {
                 Some(v) => out.push_str(v),
                 None => out.push(c),
@@ -94,7 +96,11 @@ fn path_variable(segment: &str) -> Option<&str> {
 
 impl Param {
     pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { key: Some(key.into()), value: Some(value.into()), disabled: false }
+        Self {
+            key: Some(key.into()),
+            value: Some(value.into()),
+            disabled: false,
+        }
     }
 
     pub fn parse_list(query: &str) -> Vec<Self> {
@@ -103,7 +109,11 @@ impl Param {
         let parse = |(i, part): (usize, &&str)| match part.split_once('=') {
             _ if part.is_empty() && i != last => Self::default(),
             Some((k, v)) => Self::new(k, v),
-            None => Self { key: Some(part.to_string()), value: None, disabled: false },
+            None => Self {
+                key: Some(part.to_string()),
+                value: None,
+                disabled: false,
+            },
         };
         parts.iter().enumerate().map(parse).collect()
     }
@@ -116,7 +126,11 @@ impl Param {
         };
         match v {
             Value::String(s) => Self::parse_list(s).pop().unwrap_or_default(),
-            _ => Self { key: text(&v["key"]), value: text(&v["value"]), disabled: v["disabled"] == true },
+            _ => Self {
+                key: text(&v["key"]),
+                value: text(&v["value"]),
+                disabled: v["disabled"] == true,
+            },
         }
     }
 
@@ -212,7 +226,9 @@ impl Url {
             Value::Object(m) => m,
             _ => return Self::default(),
         };
-        let has_parts = ["host", "path", "query", "protocol"].iter().any(|k| object.contains_key(*k));
+        let has_parts = ["host", "path", "query", "protocol"]
+            .iter()
+            .any(|k| object.contains_key(*k));
         let text = |v: &Value| match v {
             Value::Null => None,
             Value::String(s) => Some(s.clone()),
@@ -234,16 +250,24 @@ impl Url {
                 port: text(&v["port"]),
                 path: match &v["path"] {
                     Value::Array(a) => Some(a.iter().map(segment).collect()),
-                    Value::String(s) if !s.is_empty() => {
-                        Some(s.strip_prefix('/').unwrap_or(s).split('/').map(str::to_owned).collect())
-                    }
+                    Value::String(s) if !s.is_empty() => Some(
+                        s.strip_prefix('/')
+                            .unwrap_or(s)
+                            .split('/')
+                            .map(str::to_owned)
+                            .collect(),
+                    ),
                     _ => None,
                 },
                 query: match &v["query"] {
                     Value::Array(a) => a.iter().map(Param::from_value).collect(),
                     Value::String(s) if !s.is_empty() => Param::parse_list(s),
                     Value::Object(m) => {
-                        let param = |(k, v)| Param { key: Some(String::clone(k)), value: text(v), disabled: false };
+                        let param = |(k, v)| Param {
+                            key: Some(String::clone(k)),
+                            value: text(v),
+                            disabled: false,
+                        };
                         m.iter().map(param).collect()
                     }
                     _ => vec![],
@@ -255,7 +279,9 @@ impl Url {
             Self::parse(v["raw"].as_str().unwrap_or_default())
         };
         for var in v["variable"].as_array().into_iter().flatten() {
-            let key = text(&var["key"]).filter(|k| !k.is_empty()).or_else(|| text(&var["id"]));
+            let key = text(&var["key"])
+                .filter(|k| !k.is_empty())
+                .or_else(|| text(&var["id"]));
             if let (Some(k), Some(value)) = (key, text(&var["value"])) {
                 if var["disabled"] != true {
                     url.variables.push((k, value));
@@ -268,17 +294,27 @@ impl Url {
     /// Postman's object form.
     pub fn to_value(&self) -> Value {
         let mut m = Map::new();
-        let unresolved = Self { variables: vec![], ..self.clone() };
+        let unresolved = Self {
+            variables: vec![],
+            ..self.clone()
+        };
         m.insert("raw".into(), unresolved.to_string().into());
         if let Some(p) = &self.protocol {
             m.insert("protocol".into(), p.as_str().into());
         }
         if self.user.is_some() || self.password.is_some() {
-            m.insert("auth".into(), json!({"user": self.user, "password": self.password}));
+            m.insert(
+                "auth".into(),
+                json!({"user": self.user, "password": self.password}),
+            );
         }
         if let Some(h) = &self.host {
             let whole = h.contains("{{");
-            let parts = if whole { vec![h.as_str()] } else { h.split('.').collect() };
+            let parts = if whole {
+                vec![h.as_str()]
+            } else {
+                h.split('.').collect()
+            };
             m.insert("host".into(), parts.into());
         }
         if let Some(p) = &self.port {
@@ -313,7 +349,9 @@ impl Url {
             out.push('/');
             let value = path_variable(segment).and_then(|name| {
                 let found = self.variables.iter().rev().find(|(k, _)| k == name);
-                found.filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.len() + 1, v))
+                found
+                    .filter(|(_, v)| !v.is_empty())
+                    .map(|(k, v)| (k.len() + 1, v))
             });
             match value {
                 Some((skip, v)) => {
@@ -379,8 +417,19 @@ impl Url {
             href.push('#');
             href.push_str(&enc(h, Set::Fragment));
         }
-        let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
-        WireUrl { scheme, user_info, host, authority, port: self.port.clone(), path_and_query, href }
+        let host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned();
+        WireUrl {
+            scheme,
+            user_info,
+            host,
+            authority,
+            port: self.port.clone(),
+            path_and_query,
+            href,
+        }
     }
 }
 
@@ -453,11 +502,16 @@ pub fn resolve_relative(base: &str, relative: &str) -> String {
     let path_start = without_hash.len() - url.path_and_query.len();
     let origin = &without_hash[..path_start];
     let path = url.path_and_query.split('?').next().unwrap_or_default();
-    let absolute = relative.find("://").or_else(|| relative.find(":\\\\")).is_some_and(|i| {
-        i > 0
-            && relative.len() > i + 3
-            && relative[..i].bytes().all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
-    });
+    let absolute = relative
+        .find("://")
+        .or_else(|| relative.find(":\\\\"))
+        .is_some_and(|i| {
+            i > 0
+                && relative.len() > i + 3
+                && relative[..i]
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+        });
     match relative {
         "" => without_hash.to_owned(),
         r if r.starts_with("//") || r.starts_with("\\\\") => format!("{}:{r}", url.scheme),
@@ -465,6 +519,9 @@ pub fn resolve_relative(base: &str, relative: &str) -> String {
         r if r.starts_with('#') => format!("{without_hash}{r}"),
         r if r.starts_with('?') => format!("{origin}{path}{r}"),
         r if absolute => r.to_owned(),
-        r => format!("{origin}{}{r}", &path[..path.rfind('/').map_or(0, |i| i + 1)]),
+        r => format!(
+            "{origin}{}{r}",
+            &path[..path.rfind('/').map_or(0, |i| i + 1)]
+        ),
     }
 }

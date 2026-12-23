@@ -1,0 +1,229 @@
+use echo_server::{start, Log};
+use harkara_engine::{run, RunEvent, RunOptions, RunSummary, Session};
+use harkara_model::Collection;
+use harkara_vars::{Scope, ScopeKind};
+use serde_json::{json, Value};
+
+async fn go(
+    session: &mut Session,
+    items: Value,
+    options: RunOptions,
+) -> (RunSummary, Vec<RunEvent>) {
+    let mut c = json!({"info": {"name": "c"}, "item": items});
+    if items_has_root(&items) {
+        c = items;
+    }
+    let mut events = vec![];
+    let c = Collection::from_value(c).unwrap();
+    let summary = run(session, &c, &options, &mut |e| events.push(e)).await;
+    (summary, events)
+}
+fn items_has_root(v: &Value) -> bool {
+    v.is_object()
+}
+fn script(listen: &str, code: &str) -> Value {
+    json!({"listen": listen, "script": {"exec": [code]}})
+}
+fn paths(log: &Log) -> Vec<String> {
+    log.lock().unwrap().iter().map(|r| r.path.clone()).collect()
+}
+
+#[tokio::test]
+async fn scripts_run_collection_then_folder_then_request() {
+    let (h, log) = start().await;
+    let add = |s: &str| format!("pm.variables.set('o', (pm.variables.get('o') || '') + '{s}')");
+    let c = json!({"info": {"name": "c"}, "event": [script("prerequest", &add("C")), script("test", &add("c"))],
+        "item": [{"name": "f", "event": [script("prerequest", &add("F")), script("test", &add("f"))], "item": [
+            {"name": "r", "event": [script("prerequest", &add("R")), script("test", &(add("r") + "; pm.test(pm.variables.get('o'), () => {})"))],
+             "request": format!("http://{h}/get?o={{{{o}}}}")}]}]});
+    let (s, _) = go(&mut Session::default(), c, RunOptions::default()).await;
+    assert_eq!(paths(&log), ["/get?o=CFR"]);
+    assert_eq!(s.executions[0].assertions[0].name, "CFRcfr");
+}
+
+#[tokio::test]
+async fn auth_is_inherited_and_noauth_stops_it() {
+    let (h, log) = start().await;
+    let r = |name: &str, auth: Value| json!({"name": name, "request": {"url": format!("http://{h}/{name}"), "auth": auth}});
+    let c = json!({"info": {"name": "c"}, "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{t}}"}]},
+        "variable": [{"key": "t", "value": "root"}],
+        "item": [r("a", Value::Null), r("b", json!({"type": "noauth"})),
+            {"name": "f", "auth": {"type": "basic", "basic": {"username": "u", "password": "p"}}, "item": [r("c", Value::Null)]}]});
+    go(&mut Session::default(), c, RunOptions::default()).await;
+    let got: Vec<_> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.header("authorization").map(str::to_owned))
+        .collect();
+    assert_eq!(
+        got,
+        [Some("Bearer root".into()), None, Some("Basic dTpw".into())]
+    );
+}
+
+#[tokio::test]
+async fn variable_changes_reach_later_requests_and_the_session() {
+    let (h, log) = start().await;
+    let mut s = Session::default();
+    *s.variables.scope_mut(ScopeKind::Environment) =
+        Scope::from_values(&json!([{"key": "host", "value": h}]));
+    go(&mut s, json!([
+        {"name": "1", "event": [script("test", "pm.environment.set('id', pm.response.json().path); pm.globals.set('g', 5); pm.environment.unset('none')")], "request": "http://{{host}}/one"},
+        {"name": "2", "request": {"method": "POST", "url": "http://{{host}}/two", "body": {"mode": "raw", "raw": "{{id}} {{g}}"}}}]), RunOptions::default()).await;
+    assert_eq!(log.lock().unwrap()[1].body, b"/one 5");
+    assert_eq!(
+        s.variables.scope(ScopeKind::Global).get("g"),
+        Some(&json!(5))
+    );
+}
+
+#[tokio::test]
+async fn iterations_use_data_rows_and_the_last_row_repeats() {
+    let (h, log) = start().await;
+    let options = RunOptions {
+        iterations: Some(3),
+        data: vec![json!({"n": "a"}), json!({"n": "b"})],
+        ..Default::default()
+    };
+    let test = script("test", "pm.test(pm.info.iteration + '/' + pm.info.iterationCount + pm.iterationData.get('n'), () => {})");
+    let (s, _) = go(
+        &mut Session::default(),
+        json!([{"name": "r", "event": [test], "request": format!("http://{h}/{{{{n}}}}")}]),
+        options,
+    )
+    .await;
+    assert_eq!(paths(&log), ["/a", "/b", "/b"]);
+    let names: Vec<_> = s
+        .executions
+        .iter()
+        .map(|e| e.assertions[0].name.as_str())
+        .collect();
+    assert_eq!(names, ["0/3a", "1/3b", "2/3b"]);
+}
+
+#[tokio::test]
+async fn next_request_jumps_stops_and_skips() {
+    let (h, log) = start().await;
+    let r = |name: &str, listen: &str, code: &str| json!({"name": name, "event": [script(listen, code)], "request": format!("http://{h}/{name}")});
+    go(
+        &mut Session::default(),
+        json!([
+            r("a", "test", "pm.execution.setNextRequest('c')"),
+            r("b", "test", ""),
+            r("c", "prerequest", "pm.execution.skipRequest()"),
+            r("d", "test", "postman.setNextRequest(null)"),
+            r("e", "test", "")
+        ]),
+        RunOptions::default(),
+    )
+    .await;
+    assert_eq!(paths(&log), ["/a", "/d"]);
+}
+
+#[tokio::test]
+async fn bail_stops_after_the_first_failure() {
+    let (h, log) = start().await;
+    let bad = script("test", "pm.test('x', () => pm.expect(1).to.equal(2))");
+    let options = RunOptions {
+        bail: true,
+        ..Default::default()
+    };
+    let (s, _) = go(&mut Session::default(), json!([
+        {"name": "a", "event": [bad], "request": format!("http://{h}/a")}, {"name": "b", "request": format!("http://{h}/b")}]), options).await;
+    assert_eq!(paths(&log), ["/a"]);
+    assert_eq!(s.failures(), 1);
+}
+
+#[tokio::test]
+async fn failed_requests_are_reported_and_the_run_continues() {
+    let (h, log) = start().await;
+    let (s, _) = go(&mut Session::default(), json!([
+        {"name": "a", "event": [script("test", "pm.test('never', () => {})")], "request": "http://127.0.0.1:1/"},
+        {"name": "b", "request": format!("http://{h}/b")}]), RunOptions::default()).await;
+    assert!(s.executions[0].request_error.is_some());
+    assert_eq!(paths(&log), ["/b"]);
+    assert_eq!(s.failures(), 1);
+}
+
+#[tokio::test]
+async fn folders_can_be_selected_by_name_or_path() {
+    let (h, log) = start().await;
+    let r = |n: &str| json!({"name": n, "request": format!("http://{h}/{n}")});
+    let items = json!([r("a"), {"name": "F", "item": [r("b"), {"name": "G", "item": [r("c")]}]}]);
+    let only = |f: &str| RunOptions {
+        folders: vec![f.into()],
+        ..Default::default()
+    };
+    go(&mut Session::default(), items.clone(), only("F")).await;
+    go(&mut Session::default(), items.clone(), only("a")).await;
+    go(&mut Session::default(), items.clone(), only("F/G")).await;
+    assert_eq!(paths(&log), ["/b", "/c", "/a", "/c"]);
+    let (s, _) = go(&mut Session::default(), items, only("nope")).await;
+    assert!(s.error.unwrap().contains("nope"));
+}
+
+#[tokio::test]
+async fn files_are_sent_from_the_working_directory_only() {
+    let (h, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hello").unwrap();
+    let mut s = Session::default();
+    s.settings.working_dir = dir.path().into();
+    s.settings.allow_outside_files = false;
+    let body = |src: &str| json!({"method": "POST", "url": format!("http://{h}/post"), "body": {"mode": "file", "file": {"src": src}}});
+    let (sum, _) = go(&mut s, json!([{"name": "in", "request": body("a.txt")}, {"name": "out", "request": body("/etc/hosts")}, {"name": "dots", "request": body("../../etc/hosts")}]), RunOptions::default()).await;
+    let log = log.lock().unwrap();
+    assert_eq!(log[0].body, b"hello");
+    assert_eq!(log.len(), 1, "files outside the directory must not be sent");
+    assert!(sum.executions[1]
+        .request_error
+        .as_ref()
+        .unwrap()
+        .contains("working directory"));
+}
+
+#[tokio::test]
+async fn scripts_can_send_requests_and_use_the_cookie_jar() {
+    let (h, log) = start().await;
+    let code = format!("const r = await pm.sendRequest({{url: 'http://{h}/cookies/set?in=1', method: 'POST', body: {{mode: 'raw', raw: 'x'}}}});
+pm.test('sent ' + r.json().body, () => {{}});
+const jar = pm.cookies.jar(); await new Promise(done => jar.set('http://{h}/', 'made', 'here', done));
+jar.get('http://{h}/', 'made', (e, v) => pm.test('jar ' + e + v, () => {{}}));");
+    let (s, _) = go(&mut Session::default(), json!([{"name": "a", "event": [script("prerequest", &code)], "request": format!("http://{h}/get")}]), RunOptions::default()).await;
+    let names: Vec<_> = s.executions[0]
+        .assertions
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["sent x", "jar nullhere"],
+        "{:?}",
+        s.executions[0].script_errors
+    );
+    let cookie = log
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .header("cookie")
+        .unwrap()
+        .to_owned();
+    assert!(
+        cookie.contains("in=1") && cookie.contains("made=here"),
+        "{cookie}"
+    );
+}
+
+#[tokio::test]
+async fn pre_request_scripts_can_change_the_request() {
+    let (h, log) = start().await;
+    let code = "pm.request.headers.add({key: 'X-New', value: '{{v}}'}); pm.request.url.query.add('q=2'); pm.request.body.raw = 'changed'; pm.variables.set('v', 'val')";
+    go(&mut Session::default(), json!([{"name": "a", "event": [script("prerequest", code)], "request": {"method": "POST", "url": format!("http://{h}/post"), "body": {"mode": "raw", "raw": "old"}}}]), RunOptions::default()).await;
+    let r = log.lock().unwrap()[0].clone();
+    assert_eq!(
+        (r.path.as_str(), r.header("x-new"), r.body.as_slice()),
+        ("/post?q=2", Some("val"), &b"changed"[..])
+    );
+}

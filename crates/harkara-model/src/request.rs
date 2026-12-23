@@ -29,7 +29,10 @@ pub enum BodyMode {
     Raw(String),
     UrlEncoded(Vec<KeyValue>),
     FormData(Vec<FormPart>),
-    File { src: Option<String>, content: Option<String> },
+    File {
+        src: Option<String>,
+        content: Option<String>,
+    },
     GraphQl(Fields),
     /// A mode this version does not know.
     Other(String),
@@ -79,7 +82,11 @@ fn is_disabled(v: &Value) -> bool {
 
 impl KeyValue {
     pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { key: key.into(), value: value.into(), disabled: false }
+        Self {
+            key: key.into(),
+            value: value.into(),
+            disabled: false,
+        }
     }
 
     fn from_value(v: &Value) -> Option<Self> {
@@ -167,7 +174,10 @@ impl FormPart {
 
 impl Body {
     pub fn raw(text: impl Into<String>) -> Self {
-        Self { mode: BodyMode::Raw(text.into()), language: None }
+        Self {
+            mode: BodyMode::Raw(text.into()),
+            language: None,
+        }
     }
 
     pub fn from_value(v: &Value) -> Option<Self> {
@@ -189,7 +199,12 @@ impl Body {
                 _ => BodyMode::UrlEncoded(KeyValue::list(content)),
             },
             "formdata" => BodyMode::FormData(
-                content.as_array().into_iter().flatten().filter_map(FormPart::from_value).collect(),
+                content
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(FormPart::from_value)
+                    .collect(),
             ),
             "file" => BodyMode::File {
                 src: string(content).or_else(|| string(&content["src"])),
@@ -198,7 +213,10 @@ impl Body {
             "graphql" => BodyMode::GraphQl(content.as_object().cloned().unwrap_or_default()),
             other => BodyMode::Other(other.to_owned()),
         };
-        Some(Self { mode, language: string(&v["options"]["raw"]["language"]) })
+        Some(Self {
+            mode,
+            language: string(&v["options"]["raw"]["language"]),
+        })
     }
 
     pub fn to_value(&self) -> Value {
@@ -229,8 +247,14 @@ impl Body {
 
 impl Auth {
     pub fn new(kind: &str, params: &[(&str, &str)]) -> Self {
-        let params = params.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
-        Self { kind: kind.into(), params }
+        let params = params
+            .iter()
+            .map(|(k, v)| (k.to_string(), json!(v)))
+            .collect();
+        Self {
+            kind: kind.into(),
+            params,
+        }
     }
 
     pub fn from_value(v: &Value) -> Option<Self> {
@@ -243,7 +267,10 @@ impl Auth {
                 .collect(),
             _ => Map::new(),
         };
-        Some(Self { kind: kind.to_owned(), params })
+        Some(Self {
+            kind: kind.to_owned(),
+            params,
+        })
     }
 
     pub fn to_value(&self) -> Value {
@@ -257,7 +284,10 @@ impl Auth {
             Value::Bool(_) => "boolean",
             _ => "any",
         };
-        params.iter().map(|(k, v)| json!({"key": k, "value": v, "type": kind(v)})).collect()
+        params
+            .iter()
+            .map(|(k, v)| json!({"key": k, "value": v, "type": kind(v)}))
+            .collect()
     }
 
     /// Text of a parameter; empty when missing.
@@ -294,7 +324,10 @@ impl Script {
 impl Request {
     pub fn from_value(v: &Value) -> Self {
         let url = if v.is_string() { v } else { &v["url"] };
-        let method = v["method"].as_str().filter(|m| !m.is_empty()).unwrap_or("GET");
+        let method = v["method"]
+            .as_str()
+            .filter(|m| !m.is_empty())
+            .unwrap_or("GET");
         Self {
             method: method.to_uppercase(),
             url: Url::from_value(url),
@@ -322,7 +355,9 @@ impl Request {
     /// The last enabled header with this name, which is the one Postman uses.
     pub fn header(&self, name: &str) -> Option<&str> {
         let mut found = self.headers.iter().rev();
-        found.find(|h| !h.disabled && h.key.eq_ignore_ascii_case(name)).map(|h| h.value.as_str())
+        found
+            .find(|h| !h.disabled && h.key.eq_ignore_ascii_case(name))
+            .map(|h| h.value.as_str())
     }
 }
 
@@ -333,7 +368,9 @@ pub fn graphql_body(fields: &Fields) -> String {
     let variables = &fields.get("variables").cloned().unwrap_or_default();
     for key in ["query", "operationName"] {
         match fields.get(key) {
-            Some(v) if v.is_string() || !variables.is_string() => parts.push(format!("\"{key}\":{v}")),
+            Some(v) if v.is_string() || !variables.is_string() => {
+                parts.push(format!("\"{key}\":{v}"))
+            }
             _ => {}
         }
     }

@@ -18,8 +18,12 @@ fn urls_match_postman() {
             url.to_wire(true).path_and_query,
         );
         let want = ["string", "href", "path", "unencodedPath"].map(|k| v[k].as_str().unwrap());
-        if (got.0.as_str(), got.1.as_str(), got.2.as_str(), got.3.as_str())
-            != (want[0], want[1], want[2], want[3])
+        if (
+            got.0.as_str(),
+            got.1.as_str(),
+            got.2.as_str(),
+            got.3.as_str(),
+        ) != (want[0], want[1], want[2], want[3])
         {
             bad.push(format!("{}\n  got  {got:?}\n  want {want:?}", v["input"]));
         }
@@ -31,6 +35,10 @@ fn urls_match_postman() {
 fn relative_redirects_match_postman() {
     for v in vectors()["resolve"].as_array().unwrap() {
         let (base, rel) = (v["base"].as_str().unwrap(), v["relative"].as_str().unwrap());
-        assert_eq!(resolve_relative(base, rel), v["result"].as_str().unwrap(), "relative {rel:?}");
+        assert_eq!(
+            resolve_relative(base, rel),
+            v["result"].as_str().unwrap(),
+            "relative {rel:?}"
+        );
     }
 }

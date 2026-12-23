@@ -12,13 +12,20 @@ fn first(item: serde_json::Value) -> harkara_model::RequestItem {
 #[test]
 fn string_request_is_a_get() {
     let r = first(json!({"request": "http://h/x"})).request();
-    assert_eq!((r.method.as_str(), r.url.to_string().as_str()), ("GET", "http://h/x"));
+    assert_eq!(
+        (r.method.as_str(), r.url.to_string().as_str()),
+        ("GET", "http://h/x")
+    );
 }
 
 #[test]
 fn string_headers_are_split_into_lines() {
     let r = first(json!({"request": {"url": "h", "header": "A: 1\r\nB: x:y\n"}})).request();
-    let h: Vec<_> = r.headers.iter().map(|h| (h.key.as_str(), h.value.as_str())).collect();
+    let h: Vec<_> = r
+        .headers
+        .iter()
+        .map(|h| (h.key.as_str(), h.value.as_str()))
+        .collect();
     assert_eq!(h, [("A", "1"), ("B", "x:y")]);
 }
 
@@ -28,8 +35,14 @@ fn auth_reads_both_array_and_object_forms() {
         json!({"type": "basic", "basic": [{"key": "username", "value": "u"}, {"key": "password", "value": "p"}]}),
         json!({"type": "basic", "basic": {"username": "u", "password": "p"}}),
     ] {
-        let a = first(json!({"request": {"url": "h", "auth": auth}})).request().auth.unwrap();
-        assert_eq!((a.kind.as_str(), a.get("username"), a.get("password")), ("basic", "u".into(), "p".into()));
+        let a = first(json!({"request": {"url": "h", "auth": auth}}))
+            .request()
+            .auth
+            .unwrap();
+        assert_eq!(
+            (a.kind.as_str(), a.get("username"), a.get("password")),
+            ("basic", "u".into(), "p".into())
+        );
     }
 }
 
@@ -48,16 +61,31 @@ fn scripts_accept_lines_or_one_string() {
 
 #[test]
 fn form_file_src_accepts_string_array_and_null() {
-    let r = first(json!({"request": {"url": "h", "body": {"mode": "formdata", "formdata": [
+    let r = first(
+        json!({"request": {"url": "h", "body": {"mode": "formdata", "formdata": [
         {"key": "a", "type": "file", "src": "/x"},
         {"key": "b", "type": "file", "src": ["/y", "/z"]},
         {"key": "c", "type": "file", "src": null},
-        {"key": "d", "value": "t", "type": "text"}]}}}))
+        {"key": "d", "value": "t", "type": "text"}]}}}),
+    )
     .request();
-    let BodyMode::FormData(parts) = r.body.unwrap().mode else { panic!() };
+    let BodyMode::FormData(parts) = r.body.unwrap().mode else {
+        panic!()
+    };
     let src: Vec<_> = parts.iter().map(|p| p.src.clone()).collect();
-    assert_eq!(src, [vec!["/x".to_string()], vec!["/y".into(), "/z".into()], vec![], vec![]]);
-    assert_eq!(parts.iter().map(|p| p.is_file).collect::<Vec<_>>(), [true, true, true, false]);
+    assert_eq!(
+        src,
+        [
+            vec!["/x".to_string()],
+            vec!["/y".into(), "/z".into()],
+            vec![],
+            vec![]
+        ]
+    );
+    assert_eq!(
+        parts.iter().map(|p| p.is_file).collect::<Vec<_>>(),
+        [true, true, true, false]
+    );
 }
 
 #[test]

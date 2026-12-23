@@ -48,7 +48,9 @@ fn bad(e: impl std::fmt::Display) -> Error {
 }
 
 fn certificates(pem: &str) -> Result<Vec<CertificateDer<'static>>, Error> {
-    let found = CertificateDer::pem_slice_iter(pem.as_bytes()).collect::<Result<Vec<_>, _>>().map_err(bad)?;
+    let found = CertificateDer::pem_slice_iter(pem.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(bad)?;
     if found.is_empty() {
         return Err(bad("the file has no certificate"));
     }
@@ -58,9 +60,15 @@ fn certificates(pem: &str) -> Result<Vec<CertificateDer<'static>>, Error> {
 pub(crate) fn config(s: &Settings) -> Result<ClientConfig, Error> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier: Arc<dyn ServerCertVerifier> = if s.verify_tls {
-        let extra = s.extra_ca_pem.as_deref().map(certificates).transpose()?.unwrap_or_default();
+        let extra = s
+            .extra_ca_pem
+            .as_deref()
+            .map(certificates)
+            .transpose()?
+            .unwrap_or_default();
         Arc::new(
-            rustls_platform_verifier::Verifier::new_with_extra_roots(extra, provider.clone()).map_err(bad)?,
+            rustls_platform_verifier::Verifier::new_with_extra_roots(extra, provider.clone())
+                .map_err(bad)?,
         )
     } else {
         Arc::new(AcceptAny(provider.clone()))
@@ -73,7 +81,9 @@ pub(crate) fn config(s: &Settings) -> Result<ClientConfig, Error> {
     let mut config = match &s.client_cert_pem {
         Some((chain, key)) => {
             let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(bad)?;
-            builder.with_client_auth_cert(certificates(chain)?, key).map_err(bad)?
+            builder
+                .with_client_auth_cert(certificates(chain)?, key)
+                .map_err(bad)?
         }
         None => builder.with_no_client_auth(),
     };

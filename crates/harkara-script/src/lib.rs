@@ -19,7 +19,9 @@ pub struct SandboxOptions {
 
 impl Default for SandboxOptions {
     fn default() -> Self {
-        Self { memory_limit: 128 * 1024 * 1024 }
+        Self {
+            memory_limit: 128 * 1024 * 1024,
+        }
     }
 }
 
@@ -47,17 +49,30 @@ pub struct Assertion {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Console { level: String, args: Vec<Value> },
+    Console {
+        level: String,
+        args: Vec<Value>,
+    },
     Assertion(Assertion),
     /// An uncaught error. The script may still finish.
     Error(Value),
     /// `pm.sendRequest`. Answer with [`Sandbox::respond_request`].
-    Request { event_id: Value, request: Value },
+    Request {
+        event_id: Value,
+        request: Value,
+    },
     /// Cookie jar access. Answer with [`Sandbox::respond_cookies`].
-    Cookies { event_id: Value, method: String, args: Vec<Value> },
+    Cookies {
+        event_id: Value,
+        method: String,
+        args: Vec<Value>,
+    },
     SkipRequest,
     /// Always the last event.
-    Done { error: Option<Value>, execution: Value },
+    Done {
+        error: Option<Value>,
+        execution: Value,
+    },
 }
 
 enum Command {
@@ -87,7 +102,9 @@ impl Sandbox {
     pub fn execute(&self, execution: Execution) -> UnboundedReceiver<Event> {
         let (events, receiver) = unbounded_channel();
         // If the thread died, the receiver closes at once and the caller sees no `Done`.
-        let _ = self.commands.send(Command::Execute(Box::new(execution), events));
+        let _ = self
+            .commands
+            .send(Command::Execute(Box::new(execution), events));
         receiver
     }
 

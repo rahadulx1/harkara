@@ -1,0 +1,22 @@
+[package]
+name = "harkara-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+futures-util = "0.3.34"
+harkara-auth = { version = "0.1.0", path = "../harkara-auth" }
+harkara-http = { version = "0.1.0", path = "../harkara-http" }
+harkara-model.workspace = true
+harkara-script = { version = "0.1.0", path = "../harkara-script" }
+harkara-vars.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid = { version = "1.30.0", features = ["v4"] }
+
+[dev-dependencies]
+echo-server.workspace = true
+tempfile = "3.27.0"

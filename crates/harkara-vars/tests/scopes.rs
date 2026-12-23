@@ -9,7 +9,11 @@ fn substitution_matches_postman() {
     *vars.scope_mut(ScopeKind::Environment) = Scope::from_values(&v["variables"]);
     for s in v["substitutions"].as_array().unwrap() {
         let input = s["input"].as_str().unwrap();
-        assert_eq!(vars.resolve(input), s["output"].as_str().unwrap(), "input {input:?}");
+        assert_eq!(
+            vars.resolve(input),
+            s["output"].as_str().unwrap(),
+            "input {input:?}"
+        );
     }
 }
 
@@ -17,9 +21,13 @@ fn substitution_matches_postman() {
 fn precedence_is_local_data_environment_collection_global() {
     use ScopeKind::*;
     let mut vars = Variables::default();
-    for (kind, value) in
-        [(Global, "g"), (Collection, "c"), (Environment, "e"), (Data, "d"), (Local, "l")]
-    {
+    for (kind, value) in [
+        (Global, "g"),
+        (Collection, "c"),
+        (Environment, "e"),
+        (Data, "d"),
+        (Local, "l"),
+    ] {
         vars.scope_mut(kind).set("k", json!(value));
         assert_eq!(vars.resolve("{{k}}"), value);
         assert_eq!(vars.lookup("k").unwrap().1, kind);
@@ -62,6 +70,7 @@ fn every_documented_dynamic_variable_resolves() {
 #[test]
 fn user_variables_override_dynamic_ones() {
     let mut vars = Variables::default();
-    vars.scope_mut(ScopeKind::Global).set("$guid", json!("fixed"));
+    vars.scope_mut(ScopeKind::Global)
+        .set("$guid", json!("fixed"));
     assert_eq!(vars.resolve("{{$guid}}"), "fixed");
 }

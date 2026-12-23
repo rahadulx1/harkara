@@ -29,14 +29,65 @@ pub struct Parsed {
 /// Short options that take a value.
 const SHORT_WITH_VALUE: &str = "XHdFuAbeomxTwcKErCYyzQPtDU";
 const LONG_WITH_VALUE: &[&str] = &[
-    "request", "header", "data", "data-raw", "data-ascii", "data-binary", "data-urlencode", "json",
-    "form", "form-string", "user", "user-agent", "cookie", "referer", "url", "upload-file",
-    "oauth2-bearer", "output", "max-time", "connect-timeout", "proxy", "proxy-user", "cert", "key",
-    "cacert", "capath", "cert-type", "key-type", "pass", "write-out", "cookie-jar", "retry",
-    "retry-delay", "retry-max-time", "max-redirs", "resolve", "connect-to", "interface",
-    "limit-rate", "range", "config", "ciphers", "tls-max", "dump-header", "trace", "trace-ascii",
-    "stderr", "noproxy", "unix-socket", "aws-sigv4", "max-filesize", "speed-limit", "speed-time",
-    "time-cond", "dns-servers", "local-port", "keepalive-time", "socks5", "socks5-hostname",
+    "request",
+    "header",
+    "data",
+    "data-raw",
+    "data-ascii",
+    "data-binary",
+    "data-urlencode",
+    "json",
+    "form",
+    "form-string",
+    "user",
+    "user-agent",
+    "cookie",
+    "referer",
+    "url",
+    "upload-file",
+    "oauth2-bearer",
+    "output",
+    "max-time",
+    "connect-timeout",
+    "proxy",
+    "proxy-user",
+    "cert",
+    "key",
+    "cacert",
+    "capath",
+    "cert-type",
+    "key-type",
+    "pass",
+    "write-out",
+    "cookie-jar",
+    "retry",
+    "retry-delay",
+    "retry-max-time",
+    "max-redirs",
+    "resolve",
+    "connect-to",
+    "interface",
+    "limit-rate",
+    "range",
+    "config",
+    "ciphers",
+    "tls-max",
+    "dump-header",
+    "trace",
+    "trace-ascii",
+    "stderr",
+    "noproxy",
+    "unix-socket",
+    "aws-sigv4",
+    "max-filesize",
+    "speed-limit",
+    "speed-time",
+    "time-cond",
+    "dns-servers",
+    "local-port",
+    "keepalive-time",
+    "socks5",
+    "socks5-hostname",
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -61,7 +112,10 @@ pub fn parse_with_notes(command: &str) -> Result<Parsed, CurlError> {
     };
     let mut args = tokenize(&command, shell)?.into_iter();
     let program = args.next().unwrap_or_default().to_lowercase();
-    if !matches!(program.rsplit(['/', '\\']).next(), Some("curl" | "curl.exe")) {
+    if !matches!(
+        program.rsplit(['/', '\\']).next(),
+        Some("curl" | "curl.exe")
+    ) {
         return Err(CurlError::NotCurl);
     }
     let mut b = Builder::default();
@@ -78,7 +132,9 @@ pub fn parse_with_notes(command: &str) -> Result<Parsed, CurlError> {
             };
             let value = match (LONG_WITH_VALUE.contains(&name), inline) {
                 (true, Some(v)) => v,
-                (true, None) => args.next().ok_or_else(|| CurlError::MissingValue(arg.clone()))?,
+                (true, None) => args
+                    .next()
+                    .ok_or_else(|| CurlError::MissingValue(arg.clone()))?,
                 (false, _) => String::new(),
             };
             b.option(name, value);
@@ -89,7 +145,9 @@ pub fn parse_with_notes(command: &str) -> Result<Parsed, CurlError> {
                 if SHORT_WITH_VALUE.contains(flag) {
                     value = std::mem::replace(&mut flags, "".chars()).collect();
                     if value.is_empty() {
-                        value = args.next().ok_or_else(|| CurlError::MissingValue(format!("-{flag}")))?;
+                        value = args
+                            .next()
+                            .ok_or_else(|| CurlError::MissingValue(format!("-{flag}")))?;
                     }
                 }
                 b.option(long_name(flag), value);
@@ -152,7 +210,10 @@ impl Builder {
             "cookie" if value.contains('=') => self.headers.push(KeyValue::new("Cookie", value)),
             "user" => {
                 let (user, password) = value.split_once(':').unwrap_or((&value, ""));
-                self.auth = Some(Auth::new("basic", &[("username", user), ("password", password)]));
+                self.auth = Some(Auth::new(
+                    "basic",
+                    &[("username", user), ("password", password)],
+                ));
             }
             "oauth2-bearer" => self.auth = Some(Auth::new("bearer", &[("token", &value)])),
             "data-raw" => self.data.push(value),
@@ -170,7 +231,11 @@ impl Builder {
             "data-urlencode" => {
                 let (key, text) = value.split_once('=').unwrap_or(("", &value));
                 let text = encode_component(text);
-                self.data.push(if key.is_empty() { text } else { format!("{key}={text}") });
+                self.data.push(if key.is_empty() {
+                    text
+                } else {
+                    format!("{key}={text}")
+                });
             }
             "form" | "form-string" => self.form.push(form_part(&value, name == "form")),
             "upload-file" => {
@@ -179,8 +244,8 @@ impl Builder {
             }
             "get" => self.get = true,
             "head" => self.head = true,
-            "display" | "location" | "silent" | "show-error" | "verbose" | "include" | "compressed"
-            | "output" | "fail" | "progress-bar" | "no-buffer" | "globoff" => {}
+            "display" | "location" | "silent" | "show-error" | "verbose" | "include"
+            | "compressed" | "output" | "fail" | "progress-bar" | "no-buffer" | "globoff" => {}
             other => self.ignored.push(other.to_owned()),
         }
     }
@@ -197,9 +262,18 @@ impl Builder {
                 url.push_str(&data);
             }
         } else if !self.form.is_empty() {
-            body = Some(Body { mode: BodyMode::FormData(self.form), language: None });
+            body = Some(Body {
+                mode: BodyMode::FormData(self.form),
+                language: None,
+            });
         } else if let Some(src) = self.file {
-            body = Some(Body { mode: BodyMode::File { src: Some(src), content: None }, language: None });
+            body = Some(Body {
+                mode: BodyMode::File {
+                    src: Some(src),
+                    content: None,
+                },
+                language: None,
+            });
         } else if has_data {
             body = Some(Body::raw(data));
             content_type = Some("application/x-www-form-urlencoded");
@@ -207,12 +281,15 @@ impl Builder {
         if self.json {
             content_type = Some("application/json");
         }
-        let missing = |headers: &[KeyValue], name: &str| !headers.iter().any(|h| h.key.eq_ignore_ascii_case(name));
+        let missing = |headers: &[KeyValue], name: &str| {
+            !headers.iter().any(|h| h.key.eq_ignore_ascii_case(name))
+        };
         if let Some(c) = content_type.filter(|_| missing(&self.headers, "content-type")) {
             self.headers.push(KeyValue::new("Content-Type", c));
         }
         if self.json && missing(&self.headers, "accept") {
-            self.headers.push(KeyValue::new("Accept", "application/json"));
+            self.headers
+                .push(KeyValue::new("Accept", "application/json"));
         }
         let default = match (self.head, body.is_some()) {
             (true, _) => "HEAD",
@@ -220,8 +297,17 @@ impl Builder {
             _ => "GET",
         };
         let method = self.method.unwrap_or_else(|| default.into());
-        let request = Request { method, url: Url::parse(&url), headers: self.headers, body, auth: self.auth };
-        Ok(Parsed { request, ignored: self.ignored })
+        let request = Request {
+            method,
+            url: Url::parse(&url),
+            headers: self.headers,
+            body,
+            auth: self.auth,
+        };
+        Ok(Parsed {
+            request,
+            ignored: self.ignored,
+        })
     }
 }
 
@@ -236,13 +322,19 @@ fn encode_component(s: &str) -> String {
 
 fn form_part(spec: &str, special: bool) -> FormPart {
     let (key, value) = spec.split_once('=').unwrap_or((spec, ""));
-    let mut part = FormPart { key: key.into(), ..Default::default() };
+    let mut part = FormPart {
+        key: key.into(),
+        ..Default::default()
+    };
     if !special {
         part.value = value.into();
         return part;
     }
     let mut value = value;
-    for (marker, slot) in [(";filename=", &mut part.file_name), (";type=", &mut part.content_type)] {
+    for (marker, slot) in [
+        (";filename=", &mut part.file_name),
+        (";type=", &mut part.content_type),
+    ] {
         if let Some((before, after)) = value.split_once(marker) {
             let (found, tail) = after.split_once(';').unwrap_or((after, ""));
             *slot = Some(found.trim_matches('"').into());
@@ -315,7 +407,11 @@ fn strip_carets(command: &str) -> String {
     out
 }
 
-fn single_quoted(chars: &mut Peekable<Chars>, shell: Shell, out: &mut String) -> Result<(), CurlError> {
+fn single_quoted(
+    chars: &mut Peekable<Chars>,
+    shell: Shell,
+    out: &mut String,
+) -> Result<(), CurlError> {
     loop {
         match chars.next().ok_or(CurlError::UnclosedQuote)? {
             '\'' if shell == Shell::PowerShell && chars.peek() == Some(&'\'') => {
@@ -328,8 +424,16 @@ fn single_quoted(chars: &mut Peekable<Chars>, shell: Shell, out: &mut String) ->
     }
 }
 
-fn double_quoted(chars: &mut Peekable<Chars>, shell: Shell, out: &mut String) -> Result<(), CurlError> {
-    let escape = if shell == Shell::PowerShell { '`' } else { '\\' };
+fn double_quoted(
+    chars: &mut Peekable<Chars>,
+    shell: Shell,
+    out: &mut String,
+) -> Result<(), CurlError> {
+    let escape = if shell == Shell::PowerShell {
+        '`'
+    } else {
+        '\\'
+    };
     loop {
         match chars.next().ok_or(CurlError::UnclosedQuote)? {
             '"' if shell != Shell::Bash && chars.peek() == Some(&'"') => {
@@ -352,7 +456,9 @@ fn ansi_quoted(chars: &mut Peekable<Chars>, out: &mut String) -> Result<(), Curl
     let hex = |chars: &mut Peekable<Chars>, max: usize| {
         let mut n = 0;
         for _ in 0..max {
-            let Some(d) = chars.peek().and_then(|c| c.to_digit(16)) else { break };
+            let Some(d) = chars.peek().and_then(|c| c.to_digit(16)) else {
+                break;
+            };
             n = n * 16 + d;
             chars.next();
         }
@@ -396,9 +502,17 @@ fn quote(s: &str) -> String {
 
 /// Writes a bash command that sends the same request.
 pub fn to_curl(r: &Request) -> String {
-    let mut out = format!("curl --request {} {}", quote(&r.method), quote(&r.url.to_wire(false).href));
+    let mut out = format!(
+        "curl --request {} {}",
+        quote(&r.method),
+        quote(&r.url.to_wire(false).href)
+    );
     if r.url.protocol.is_none() {
-        out = format!("curl --request {} {}", quote(&r.method), quote(&r.url.to_string()));
+        out = format!(
+            "curl --request {} {}",
+            quote(&r.method),
+            quote(&r.url.to_string())
+        );
     }
     let mut add = |option: &str, value: String| {
         out.push_str(" \\\n  ");
@@ -408,11 +522,21 @@ pub fn to_curl(r: &Request) -> String {
     };
     for h in r.headers.iter().filter(|h| !h.disabled) {
         let empty = h.value.is_empty();
-        add("--header", if empty { format!("{};", h.key) } else { format!("{}: {}", h.key, h.value) });
+        add(
+            "--header",
+            if empty {
+                format!("{};", h.key)
+            } else {
+                format!("{}: {}", h.key, h.value)
+            },
+        );
     }
     if let Some(a) = &r.auth {
         match a.kind.as_str() {
-            "basic" => add("--user", format!("{}:{}", a.get("username"), a.get("password"))),
+            "basic" => add(
+                "--user",
+                format!("{}:{}", a.get("username"), a.get("password")),
+            ),
             "bearer" => add("--oauth2-bearer", a.get("token")),
             _ => {}
         }
@@ -436,7 +560,14 @@ pub fn to_curl(r: &Request) -> String {
         }
         BodyMode::UrlEncoded(pairs) => {
             for p in pairs.iter().filter(|p| !p.disabled) {
-                add("--data-raw", format!("{}={}", encode_component(&p.key), encode_component(&p.value)));
+                add(
+                    "--data-raw",
+                    format!(
+                        "{}={}",
+                        encode_component(&p.key),
+                        encode_component(&p.value)
+                    ),
+                );
             }
         }
         BodyMode::FormData(parts) => {

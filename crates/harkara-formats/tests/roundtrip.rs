@@ -45,12 +45,21 @@ fn v20_becomes_v21_with_array_auth() {
              "response": [{"name": "e", "originalRequest": {"url": "h", "auth": {"type": "basic", "basic": {"username": "z"}}}}]}]}]});
     let out = roundtrip(&v);
     assert_eq!(out["info"]["schema"], V21_SCHEMA);
-    assert_eq!(out["auth"]["bearer"], json!([{"key": "token", "value": "t", "type": "string"}]));
+    assert_eq!(
+        out["auth"]["bearer"],
+        json!([{"key": "token", "value": "t", "type": "string"}])
+    );
     assert_eq!(out["item"][0]["auth"]["basic"][0]["key"], "username");
     let r = &out["item"][0]["item"][0];
-    assert_eq!(r["request"]["url"], json!({"raw": "http://h/x?a=1", "protocol": "http", "host": ["h"],
-        "path": ["x"], "query": [{"key": "a", "value": "1"}]}));
-    assert_eq!(r["response"][0]["originalRequest"]["auth"]["basic"][0]["value"], "z");
+    assert_eq!(
+        r["request"]["url"],
+        json!({"raw": "http://h/x?a=1", "protocol": "http", "host": ["h"],
+        "path": ["x"], "query": [{"key": "a", "value": "1"}]})
+    );
+    assert_eq!(
+        r["response"][0]["originalRequest"]["auth"]["basic"][0]["value"],
+        "z"
+    );
 }
 
 #[test]
@@ -63,7 +72,10 @@ fn wrapped_api_exports_are_unwrapped() {
 #[test]
 fn unusable_input_is_a_clear_error() {
     assert!(matches!(import_collection("{"), Err(ImportError::Json(_))));
-    assert!(matches!(import_collection("{\"a\":1}"), Err(ImportError::NotACollection)));
+    assert!(matches!(
+        import_collection("{\"a\":1}"),
+        Err(ImportError::NotACollection)
+    ));
     assert!(matches!(
         import_collection("{\"id\":\"1\",\"requests\":[],\"order\":[]}"),
         Err(ImportError::V1)

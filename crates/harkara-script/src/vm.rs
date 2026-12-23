@@ -83,17 +83,26 @@ pub(crate) fn serve(inbox: Receiver<Command>, options: SandboxOptions) {
             Ok(v) => vm = Some(v),
             Err(message) => {
                 let error = Some(json!({"name": "Error", "message": message}));
-                let _ = events.send(Event::Done { error, execution: Value::Null });
+                let _ = events.send(Event::Done {
+                    error,
+                    execution: Value::Null,
+                });
             }
         }
     }
 }
 
-fn eval<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, source: &str, name: &str) -> Result<T, String> {
+fn eval<'js, T: rquickjs::FromJs<'js>>(
+    ctx: &Ctx<'js>,
+    source: &str,
+    name: &str,
+) -> Result<T, String> {
     let mut options = EvalOptions::default();
     options.strict = false;
     options.filename = Some(name.into());
-    ctx.eval_with_options(source, options).catch(ctx).map_err(|e| format!("{name}: {e}"))
+    ctx.eval_with_options(source, options)
+        .catch(ctx)
+        .map_err(|e| format!("{name}: {e}"))
 }
 
 fn url_parts(u: &url::Url) -> String {
@@ -140,13 +149,24 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Obj
     let s = shared.clone();
     let start = move |id: u64, ms: f64| {
         let delay = Duration::from_secs_f64((ms / 1000.0).clamp(0.0, 1e9));
-        s.timers.borrow_mut().push(Reverse((Instant::now() + delay, id)));
+        s.timers
+            .borrow_mut()
+            .push(Reverse((Instant::now() + delay, id)));
     };
     host.set("startTimer", Function::new(ctx.clone(), start)?)?;
-    host.set("encodeUtf8", Function::new(ctx.clone(), |s: String| s.into_bytes())?)?;
-    let decode = |b: Vec<u8>| String::from_utf8_lossy(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).into_owned();
+    host.set(
+        "encodeUtf8",
+        Function::new(ctx.clone(), |s: String| s.into_bytes())?,
+    )?;
+    let decode = |b: Vec<u8>| {
+        String::from_utf8_lossy(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).into_owned()
+    };
     host.set("decodeUtf8", Function::new(ctx.clone(), decode)?)?;
-    let random = |n: usize| (0..n.min(65536)).map(|_| rand::random::<u8>()).collect::<Vec<u8>>();
+    let random = |n: usize| {
+        (0..n.min(65536))
+            .map(|_| rand::random::<u8>())
+            .collect::<Vec<u8>>()
+    };
     host.set("randomBytes", Function::new(ctx.clone(), random)?)?;
     host.set("digest", Function::new(ctx.clone(), digest)?)?;
     let parse = |url: String, base: Opt<Option<String>>| {
@@ -154,7 +174,11 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Obj
             Some(b) => Some(url::Url::parse(&b).ok()?),
             None => None,
         };
-        url::Url::options().base_url(base.as_ref()).parse(&url).ok().map(|u| url_parts(&u))
+        url::Url::options()
+            .base_url(base.as_ref())
+            .parse(&url)
+            .ok()
+            .map(|u| url_parts(&u))
     };
     host.set("parseUrl", Function::new(ctx.clone(), parse)?)?;
     host.set("setUrlPart", Function::new(ctx.clone(), set_url_part)?)?;
@@ -177,22 +201,33 @@ impl Vm {
             stop
         })));
         let s = shared.clone();
-        runtime.set_host_promise_rejection_tracker(Some(Box::new(move |ctx, promise, reason, handled| {
-            let mut list = s.rejections.borrow_mut();
-            if handled {
-                list.retain(|(p, _)| p.clone().restore(&ctx).map_or(true, |p| p != promise));
-            } else {
-                list.push((Persistent::save(&ctx, promise), Persistent::save(&ctx, reason)));
-            }
-        })));
+        runtime.set_host_promise_rejection_tracker(Some(Box::new(
+            move |ctx, promise, reason, handled| {
+                let mut list = s.rejections.borrow_mut();
+                if handled {
+                    list.retain(|(p, _)| p.clone().restore(&ctx).map_or(true, |p| p != promise));
+                } else {
+                    list.push((
+                        Persistent::save(&ctx, promise),
+                        Persistent::save(&ctx, reason),
+                    ));
+                }
+            },
+        )));
         let context = Context::full(&runtime).map_err(text)?;
         let (fire, dispatch, uncaught) = context.with(|ctx| -> Result<_, String> {
             let globals = ctx.globals();
             let prelude: Function = eval(&ctx, PRELUDE, "prelude")?;
             let host = host_object(&ctx, &shared).map_err(text)?;
-            let hooks: Object = prelude.call((host,)).catch(&ctx).map_err(|e| e.to_string())?;
+            let hooks: Object = prelude
+                .call((host,))
+                .catch(&ctx)
+                .map_err(|e| e.to_string())?;
             let s = shared.clone();
-            let emit = Function::new(ctx.clone(), move |m: String| s.outbox.borrow_mut().push_back(m)).map_err(text)?;
+            let emit = Function::new(ctx.clone(), move |m: String| {
+                s.outbox.borrow_mut().push_back(m)
+            })
+            .map_err(text)?;
             globals.set("__uvm_emit", emit).map_err(text)?;
             eval::<()>(&ctx, BRIDGE, "bridge")?;
             let hook = |name: &str| hooks.get::<_, Function>(name).map_err(text);
@@ -212,12 +247,23 @@ impl Vm {
                 Persistent::save(&ctx, ends.get::<_, Function>("uncaught").map_err(text)?),
             ))
         })?;
-        let vm = Self { fire, dispatch, uncaught, shared, context };
+        let vm = Self {
+            fire,
+            dispatch,
+            uncaught,
+            shared,
+            context,
+        };
         vm.send("initialize", vec![json!({})])?;
         let limit = Instant::now() + Duration::from_secs(10);
         while Instant::now() < limit {
             vm.turn()?;
-            let started = vm.shared.outbox.borrow_mut().drain(..).any(|m| m.contains("\"initialize\""));
+            let started = vm
+                .shared
+                .outbox
+                .borrow_mut()
+                .drain(..)
+                .any(|m| m.contains("\"initialize\""));
             if started {
                 return Ok(vm);
             }
@@ -243,7 +289,11 @@ impl Vm {
                 if self.shared.interrupted.get() {
                     return Err(String::new());
                 }
-                let report = self.uncaught.clone().restore(&ctx).map_err(|e| e.to_string())?;
+                let report = self
+                    .uncaught
+                    .clone()
+                    .restore(&ctx)
+                    .map_err(|e| e.to_string())?;
                 let _ = report.call::<_, ()>((error,));
             }
             Ok(())
@@ -303,7 +353,11 @@ impl Vm {
     ) -> Result<(), String> {
         let shared = self.shared.clone();
         *shared.events.borrow_mut() = Some(events.clone());
-        shared.deadline.set(execution.timeout.map(|t| Instant::now() + t + TIMEOUT_GRACE));
+        shared.deadline.set(
+            execution
+                .timeout
+                .map(|t| Instant::now() + t + TIMEOUT_GRACE),
+        );
         let result = self.drive(execution, &events, inbox, waiting);
         *shared.events.borrow_mut() = None;
         shared.deadline.set(None);
@@ -329,12 +383,19 @@ impl Vm {
         if let Some(t) = execution.timeout {
             options["timeout"] = (t.as_millis() as u64).into();
         }
-        let args = vec![id.as_str().into(), execution.event.clone(), execution.context.clone(), options];
+        let args = vec![
+            id.as_str().into(),
+            execution.event.clone(),
+            execution.context.clone(),
+            options,
+        ];
         self.send("execute", args)?;
         loop {
             self.turn()?;
             loop {
-                let Some(message) = self.shared.outbox.borrow_mut().pop_front() else { break };
+                let Some(message) = self.shared.outbox.borrow_mut().pop_front() else {
+                    break;
+                };
                 if self.forward(id, &message, events)? {
                     return Ok(());
                 }
@@ -346,12 +407,19 @@ impl Vm {
             // With nothing left to wake it, the script can never finish. This happens after an
             // out-of-memory error, or when a script awaits a promise nobody resolves.
             if next.is_none() && self.shared.unanswered.get() == 0 {
-                return Err("the script stopped without finishing; it may have run out of memory".into());
+                return Err(
+                    "the script stopped without finishing; it may have run out of memory".into(),
+                );
             }
-            let pause = next.map_or(CANCEL_CHECK, |t| t.saturating_duration_since(Instant::now()).min(CANCEL_CHECK));
+            let pause = next.map_or(CANCEL_CHECK, |t| {
+                t.saturating_duration_since(Instant::now())
+                    .min(CANCEL_CHECK)
+            });
             match inbox.recv_timeout(pause) {
                 Ok(Command::Respond(event, args)) => {
-                    self.shared.unanswered.set(self.shared.unanswered.get().saturating_sub(1));
+                    self.shared
+                        .unanswered
+                        .set(self.shared.unanswered.get().saturating_sub(1));
                     self.send(&format!("{event}{id}"), args)?
                 }
                 Ok(Command::Execute(e, events)) => waiting.push_back((e, events)),
@@ -363,19 +431,35 @@ impl Vm {
     }
 
     /// Turns a sandbox message into an event. Returns true after the final one.
-    fn forward(&self, id: &str, message: &str, events: &UnboundedSender<Event>) -> Result<bool, String> {
-        let Ok(Value::Array(mut m)) = flatted::parse(message) else { return Ok(false) };
-        let name = m.first().and_then(Value::as_str).unwrap_or_default().to_owned();
+    fn forward(
+        &self,
+        id: &str,
+        message: &str,
+        events: &UnboundedSender<Event>,
+    ) -> Result<bool, String> {
+        let Ok(Value::Array(mut m)) = flatted::parse(message) else {
+            return Ok(false);
+        };
+        let name = m
+            .first()
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let mut arg = |i: usize| m.get_mut(i).map(Value::take).unwrap_or_default();
         let text = |v: Value| v.as_str().unwrap_or_default().to_owned();
         if name == "execution.console" {
             let args = flatted::parse(arg(3).as_str().unwrap_or("[]")).unwrap_or_default();
             let args = args.as_array().cloned().unwrap_or_default();
-            let _ = events.send(Event::Console { level: text(arg(2)), args });
+            let _ = events.send(Event::Console {
+                level: text(arg(2)),
+                args,
+            });
             return Ok(false);
         }
         // Every other event is also sent with the execution ID, so the general ones are skipped.
-        let Some(kind) = name.strip_suffix(id) else { return Ok(false) };
+        let Some(kind) = name.strip_suffix(id) else {
+            return Ok(false);
+        };
         let event = match kind {
             "execution.assertion." => {
                 for a in arg(2).as_array().into_iter().flatten() {
@@ -389,7 +473,10 @@ impl Vm {
                 return Ok(false);
             }
             "execution.error." => Event::Error(arg(2)),
-            "execution.request." => Event::Request { event_id: arg(3), request: arg(4) },
+            "execution.request." => Event::Request {
+                event_id: arg(3),
+                request: arg(4),
+            },
             "execution.cookies." => Event::Cookies {
                 event_id: arg(1),
                 method: text(arg(3)),
@@ -398,18 +485,25 @@ impl Vm {
             "execution.skipRequest." => Event::SkipRequest,
             "execution.result." => {
                 let error = Some(arg(1)).filter(|e| !e.is_null());
-                let _ = events.send(Event::Done { error, execution: arg(2) });
+                let _ = events.send(Event::Done {
+                    error,
+                    execution: arg(2),
+                });
                 return Ok(true);
             }
             // Without an answer the script would wait forever.
             "execution.vault." | "execution.datasets." | "execution.datasets.stream." => {
-                let error = json!({"name": "Error", "message": "this feature is not available yet"});
+                let error =
+                    json!({"name": "Error", "message": "this feature is not available yet"});
                 self.send(&name, vec![arg(1), error])?;
                 return Ok(false);
             }
             "execution.run_collection_request." => {
                 let error = json!({"name": "Error", "message": "pm.execution.runRequest is not available yet"});
-                self.send(&format!("execution.run_collection_request_response.{id}"), vec![arg(3), error])?;
+                self.send(
+                    &format!("execution.run_collection_request_response.{id}"),
+                    vec![arg(3), error],
+                )?;
                 return Ok(false);
             }
             _ => return Ok(false),

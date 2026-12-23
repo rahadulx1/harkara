@@ -30,10 +30,17 @@ impl CookieJar {
     }
 
     pub fn for_url(&self, url: &str) -> Vec<Cookie> {
-        let Ok(url) = Url::parse(url) else { return vec![] };
+        let Ok(url) = Url::parse(url) else {
+            return vec![];
+        };
         let store = self.lock();
         let mut found: Vec<_> = store.matches(&url).into_iter().map(convert).collect();
-        found.sort_by(|a, b| b.path.len().cmp(&a.path.len()).then_with(|| a.name.cmp(&b.name)));
+        found.sort_by(|a, b| {
+            b.path
+                .len()
+                .cmp(&a.path.len())
+                .then_with(|| a.name.cmp(&b.name))
+        });
         found
     }
 
@@ -42,7 +49,11 @@ impl CookieJar {
     }
 
     pub(crate) fn header(&self, url: &str) -> String {
-        let pairs: Vec<_> = self.for_url(url).iter().map(|c| format!("{}={}", c.name, c.value)).collect();
+        let pairs: Vec<_> = self
+            .for_url(url)
+            .iter()
+            .map(|c| format!("{}={}", c.name, c.value))
+            .collect();
         pairs.join("; ")
     }
 
@@ -61,7 +72,8 @@ impl CookieJar {
     }
 
     pub fn from_json(value: &Value) -> Option<Self> {
-        let cookies: Vec<cookie_store::Cookie<'static>> = serde_json::from_value(value.clone()).ok()?;
+        let cookies: Vec<cookie_store::Cookie<'static>> =
+            serde_json::from_value(value.clone()).ok()?;
         let store = CookieStore::from_cookies(cookies.into_iter().map(Ok::<_, ()>), false).ok()?;
         Some(Self(Mutex::new(store)))
     }
@@ -71,7 +83,11 @@ fn convert(c: &cookie_store::Cookie) -> Cookie {
     Cookie {
         name: c.name().into(),
         value: c.value().into(),
-        domain: c.domain.as_cow().map(|d| d.into_owned()).unwrap_or_default(),
+        domain: c
+            .domain
+            .as_cow()
+            .map(|d| d.into_owned())
+            .unwrap_or_default(),
         path: String::from(&c.path),
         secure: c.secure().unwrap_or(false),
         http_only: c.http_only().unwrap_or(false),

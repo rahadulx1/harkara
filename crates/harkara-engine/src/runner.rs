@@ -1,0 +1,245 @@
+use crate::{
+    build::build,
+    prepare,
+    scripts::{run_phase, Cursor, Phase},
+    Item, Session,
+};
+use harkara_http::{Exchange, Response};
+use harkara_model::Collection;
+use harkara_script::Assertion;
+use harkara_vars::{Scope, ScopeKind};
+use serde_json::Value;
+use std::{sync::Arc, time::Duration};
+
+#[derive(Debug, Clone, Default)]
+pub struct RunOptions {
+    /// Defaults to the number of data rows, or 1.
+    pub iterations: Option<usize>,
+    /// One object per iteration. The last row repeats when there are more iterations.
+    pub data: Vec<Value>,
+    /// Folder or request names, or paths such as `Users/Admin`. Empty runs everything.
+    pub folders: Vec<String>,
+    pub delay: Duration,
+    /// Stop at the first failure.
+    pub bail: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptError {
+    /// The collection, folder or request that owns the script.
+    pub script: String,
+    pub name: String,
+    pub message: String,
+}
+
+/// Progress, in the order it happens.
+#[derive(Debug, Clone)]
+pub enum RunEvent {
+    Iteration(usize),
+    ItemStart {
+        name: String,
+        path: Vec<String>,
+        iteration: usize,
+    },
+    Console {
+        level: String,
+        args: Vec<Value>,
+    },
+    Assertion(Assertion),
+    ScriptError(ScriptError),
+    Response(Arc<Response>),
+    RequestError(String),
+    Skipped,
+    ItemDone,
+}
+
+/// The outcome of one request. Bodies are only in [`RunEvent::Response`], so long runs stay small.
+#[derive(Debug, Clone, Default)]
+pub struct Execution {
+    pub name: String,
+    pub path: Vec<String>,
+    pub iteration: usize,
+    pub exchanges: Vec<Exchange>,
+    pub response_size: u64,
+    pub assertions: Vec<Assertion>,
+    pub script_errors: Vec<ScriptError>,
+    pub request_error: Option<String>,
+    pub skipped: bool,
+}
+
+impl Execution {
+    pub fn failures(&self) -> usize {
+        let failed = self
+            .assertions
+            .iter()
+            .filter(|a| !a.passed && !a.skipped)
+            .count();
+        failed + self.script_errors.len() + usize::from(self.request_error.is_some())
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RunSummary {
+    pub iterations: usize,
+    pub executions: Vec<Execution>,
+    /// Why the run could not start.
+    pub error: Option<String>,
+}
+
+impl RunSummary {
+    pub fn failures(&self) -> usize {
+        self.executions
+            .iter()
+            .map(Execution::failures)
+            .sum::<usize>()
+            + usize::from(self.error.is_some())
+    }
+}
+
+/// Runs one request with its scripts. The second value is what a script chose to run next.
+async fn execute(
+    session: &mut Session,
+    mut item: Item,
+    cursor: Cursor,
+    emit: &mut (dyn FnMut(RunEvent) + Send),
+) -> (Execution, Option<Option<String>>) {
+    let mut out = Execution {
+        name: item.name.clone(),
+        path: item.path.clone(),
+        iteration: cursor.iteration,
+        ..Default::default()
+    };
+    emit(RunEvent::ItemStart {
+        name: item.name.clone(),
+        path: item.path.clone(),
+        iteration: cursor.iteration,
+    });
+    let take = |out: &mut Execution, phase: Phase| {
+        out.assertions.extend(phase.assertions);
+        out.script_errors.extend(phase.errors);
+        phase.next
+    };
+    let phase = run_phase(session, &mut item, "prerequest", None, cursor, emit).await;
+    out.skipped = phase.skip;
+    let mut next = take(&mut out, phase);
+    if out.skipped {
+        emit(RunEvent::Skipped);
+        emit(RunEvent::ItemDone);
+        return (out, next);
+    }
+    match transfer(session, &item).await {
+        Ok(response) => {
+            let response = Arc::new(response);
+            out.exchanges = response.exchanges.clone();
+            out.response_size = response.body.len() as u64;
+            emit(RunEvent::Response(response.clone()));
+            let phase = run_phase(session, &mut item, "test", Some(&response), cursor, emit).await;
+            next = take(&mut out, phase).or(next);
+        }
+        Err(message) => {
+            emit(RunEvent::RequestError(message.clone()));
+            out.request_error = Some(message);
+        }
+    }
+    emit(RunEvent::ItemDone);
+    (out, next)
+}
+
+async fn transfer(session: &Session, item: &Item) -> Result<Response, String> {
+    let (request, http) = build(
+        &item.request,
+        item.auth.as_ref(),
+        &item.behavior,
+        &session.variables,
+        &session.settings,
+    )
+    .map_err(|e| e.to_string())?;
+    let jar = (item.behavior["disableCookies"] != true).then_some(&*session.cookies);
+    session
+        .client
+        .send(request, &http, jar)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Sends a single request with its scripts, as the Send button does.
+pub async fn send_item(
+    session: &mut Session,
+    item: Item,
+    emit: &mut (dyn FnMut(RunEvent) + Send),
+) -> Execution {
+    execute(
+        session,
+        item,
+        Cursor {
+            length: 1,
+            cycles: 1,
+            ..Default::default()
+        },
+        emit,
+    )
+    .await
+    .0
+}
+
+/// Runs a collection. Variable changes stay in the session. Dropping the future stops the run.
+pub async fn run(
+    session: &mut Session,
+    collection: &Collection,
+    options: &RunOptions,
+    emit: &mut (dyn FnMut(RunEvent) + Send),
+) -> RunSummary {
+    let mut summary = RunSummary::default();
+    let items = match prepare::items(collection, &options.folders) {
+        Ok(i) => i,
+        Err(e) => {
+            summary.error = Some(e.to_string());
+            return summary;
+        }
+    };
+    *session.variables.scope_mut(ScopeKind::Collection) =
+        Scope::from_values(collection.variables());
+    let cycles = options.iterations.unwrap_or(options.data.len()).max(1);
+    // The last request with a name wins, as in Postman.
+    let find = |name: &str| {
+        items
+            .iter()
+            .rposition(|i| i.id == name)
+            .or_else(|| items.iter().rposition(|i| i.name == name))
+    };
+    let mut first = true;
+    for iteration in 0..cycles {
+        emit(RunEvent::Iteration(iteration));
+        summary.iterations += 1;
+        let row = options.data.get(iteration).or(options.data.last());
+        let row = row.and_then(Value::as_object).cloned().unwrap_or_default();
+        *session.variables.scope_mut(ScopeKind::Data) = Scope::from_object(row);
+        let mut position = 0;
+        while let Some(item) = items.get(position) {
+            if !first && !options.delay.is_zero() {
+                tokio::time::sleep(options.delay).await;
+            }
+            first = false;
+            let cursor = Cursor {
+                position,
+                iteration,
+                length: items.len(),
+                cycles,
+            };
+            let (execution, next) = execute(session, item.clone(), cursor, emit).await;
+            let failed = execution.failures() > 0;
+            summary.executions.push(execution);
+            if failed && options.bail {
+                return summary;
+            }
+            position = match next {
+                None => position + 1,
+                Some(target) => match target.as_deref().and_then(find) {
+                    Some(p) => p,
+                    None => break,
+                },
+            };
+        }
+    }
+    summary
+}

@@ -18,8 +18,13 @@ pub enum ScopeKind {
 }
 
 impl ScopeKind {
-    pub const ALL: [Self; 5] =
-        [Self::Local, Self::Data, Self::Environment, Self::Collection, Self::Global];
+    pub const ALL: [Self; 5] = [
+        Self::Local,
+        Self::Data,
+        Self::Environment,
+        Self::Collection,
+        Self::Global,
+    ];
 }
 
 /// Enabled variables of one scope, in order.
@@ -46,7 +51,10 @@ impl Scope {
 
     /// The `[{key, value}]` list the script sandbox expects.
     pub fn to_values(&self) -> Value {
-        self.0.iter().map(|(k, v)| serde_json::json!({"type": "any", "key": k, "value": v})).collect()
+        self.0
+            .iter()
+            .map(|(k, v)| serde_json::json!({"type": "any", "key": k, "value": v}))
+            .collect()
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {
@@ -84,9 +92,17 @@ fn js_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Object(_) => "[object Object]".into(),
-        Value::Array(a) => {
-            a.iter().map(|v| if v.is_null() { String::new() } else { js_string(v) }).collect::<Vec<_>>().join(",")
-        }
+        Value::Array(a) => a
+            .iter()
+            .map(|v| {
+                if v.is_null() {
+                    String::new()
+                } else {
+                    js_string(v)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
         other => other.to_string(),
     }
 }
@@ -102,7 +118,9 @@ impl Variables {
 
     /// Finds a variable and the scope that supplies it.
     pub fn lookup(&self, key: &str) -> Option<(&Value, ScopeKind)> {
-        ScopeKind::ALL.into_iter().find_map(|k| Some((self.scope(k).get(key)?, k)))
+        ScopeKind::ALL
+            .into_iter()
+            .find_map(|k| Some((self.scope(k).get(key)?, k)))
     }
 
     /// Replaces every `{{name}}`. Unknown names stay as typed.
@@ -131,7 +149,10 @@ impl Variables {
             }
             let name = &body[..end];
             out.push_str(&rest[..start]);
-            let value = self.lookup(name).map(|(v, _)| js_string(v)).or_else(|| dynamic::generate(name));
+            let value = self
+                .lookup(name)
+                .map(|(v, _)| js_string(v))
+                .or_else(|| dynamic::generate(name));
             match value {
                 Some(v) => {
                     out.push_str(&v);
@@ -150,9 +171,11 @@ impl Variables {
         match value {
             Value::String(s) if s.contains("{{") => Value::String(self.resolve(s)),
             Value::Array(a) => a.iter().map(|v| self.resolve_value(v)).collect(),
-            Value::Object(m) => {
-                Value::Object(m.iter().map(|(k, v)| (k.clone(), self.resolve_value(v))).collect())
-            }
+            Value::Object(m) => Value::Object(
+                m.iter()
+                    .map(|(k, v)| (k.clone(), self.resolve_value(v)))
+                    .collect(),
+            ),
             other => other.clone(),
         }
     }

@@ -1,0 +1,46 @@
+//! The request pipeline and the collection runner.
+
+mod build;
+mod prepare;
+mod runner;
+mod scripts;
+
+pub use build::{build, BuildError, Settings};
+pub use harkara_script::Assertion;
+pub use prepare::{items, Item, SelectError};
+pub use runner::{run, send_item, Execution, RunEvent, RunOptions, RunSummary, ScriptError};
+
+use harkara_http::{Client, CookieJar};
+use harkara_script::{Sandbox, SandboxOptions};
+use harkara_vars::Variables;
+use std::sync::Arc;
+
+/// What outlives a single request: connections, cookies, variables and the script sandbox.
+pub struct Session {
+    pub client: Client,
+    pub cookies: Arc<CookieJar>,
+    pub variables: Variables,
+    pub settings: Settings,
+    pub(crate) sandbox: Option<Sandbox>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            client: Client::new(),
+            cookies: Arc::default(),
+            variables: Variables::default(),
+            settings: Settings::default(),
+            sandbox: None,
+        }
+    }
+}
+
+impl Session {
+    /// The sandbox starts with the first script, so unscripted requests do not pay for it.
+    pub(crate) fn sandbox(&mut self) -> Sandbox {
+        self.sandbox
+            .get_or_insert_with(|| Sandbox::new(SandboxOptions::default()))
+            .clone()
+    }
+}

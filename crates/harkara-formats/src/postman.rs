@@ -21,7 +21,10 @@ pub fn import_collection(text: &str) -> Result<(Collection, Report), ImportError
     if !value["info"].is_object() {
         return Err(ImportError::NotACollection);
     }
-    if value["info"]["schema"].as_str().is_some_and(|s| s.contains("/v2.0")) {
+    if value["info"]["schema"]
+        .as_str()
+        .is_some_and(|s| s.contains("/v2.0"))
+    {
         upgrade(&mut value);
         value["info"]["schema"] = V21_SCHEMA.into();
     }
@@ -55,7 +58,11 @@ fn upgrade(value: &mut Value) {
             upgrade_request(request);
         }
         let responses = item.get_mut("response").and_then(Value::as_array_mut);
-        for request in responses.into_iter().flatten().filter_map(|r| r.get_mut("originalRequest")) {
+        for request in responses
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.get_mut("originalRequest"))
+        {
             upgrade_request(request);
         }
     }
@@ -71,7 +78,9 @@ fn upgrade_request(request: &mut Value) {
 }
 
 fn upgrade_auth(auth: &mut Value) {
-    let Some(auth) = auth.as_object_mut() else { return };
+    let Some(auth) = auth.as_object_mut() else {
+        return;
+    };
     for (key, params) in auth.iter_mut().filter(|(k, _)| *k != "type") {
         if let Some(object) = params.as_object() {
             *params = Auth::entries(object);
@@ -106,6 +115,9 @@ fn check(items: &[Node], parent: &str, report: &mut Report) {
 fn check_auth(auth: Option<Auth>, path: &str, report: &mut Report) {
     if let Some(a) = auth.filter(|a| !AUTH_TYPES.contains(&a.kind.as_str())) {
         let message = format!("auth type \"{}\" is kept but cannot be used", a.kind);
-        report.warnings.push(Warning { path: path.to_owned(), message });
+        report.warnings.push(Warning {
+            path: path.to_owned(),
+            message,
+        });
     }
 }

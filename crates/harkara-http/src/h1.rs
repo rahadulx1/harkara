@@ -1,4 +1,8 @@
-use crate::{body::{Body, Decoder}, connect::{each_chunk, Stream}, find, Error, Exchange, Headers, Payload};
+use crate::{
+    body::{Body, Decoder},
+    connect::{each_chunk, Stream},
+    find, Error, Exchange, Headers, Payload,
+};
 use bytes::{Buf, BytesMut};
 use std::{pin::pin, time::Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
@@ -30,7 +34,11 @@ enum Framing {
 impl H1 {
     pub fn new(stream: Stream) -> Self {
         let (read, write) = tokio::io::split(stream);
-        Self { read, write, buffer: BytesMut::new() }
+        Self {
+            read,
+            write,
+            buffer: BytesMut::new(),
+        }
     }
 
     /// False when the server closed the connection or sent something unexpected.
@@ -39,11 +47,16 @@ impl H1 {
         let mut byte = [0; 1];
         let mut buf = tokio::io::ReadBuf::new(&mut byte);
         let read = std::pin::Pin::new(&mut self.read);
-        self.buffer.is_empty() && tokio::io::AsyncRead::poll_read(read, &mut cx, &mut buf).is_pending()
+        self.buffer.is_empty()
+            && tokio::io::AsyncRead::poll_read(read, &mut cx, &mut buf).is_pending()
     }
 
     /// Opens a CONNECT tunnel and returns the raw stream.
-    pub async fn tunnel(mut self, target: &str, authorization: Option<String>) -> Result<Stream, Error> {
+    pub async fn tunnel(
+        mut self,
+        target: &str,
+        authorization: Option<String>,
+    ) -> Result<Stream, Error> {
         let mut head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
         if let Some(a) = authorization {
             head.push_str(&format!("Proxy-Authorization: {a}\r\n"));
@@ -111,7 +124,11 @@ impl H1 {
         exchange.status = head.status;
         exchange.reason = head.reason;
         exchange.response_headers = head.headers;
-        exchange.version = if head.minor == 0 { "HTTP/1.0" } else { "HTTP/1.1" };
+        exchange.version = if head.minor == 0 {
+            "HTTP/1.0"
+        } else {
+            "HTTP/1.1"
+        };
 
         let start = Instant::now();
         let framing = framing(exchange)?;
@@ -148,7 +165,9 @@ impl H1 {
                 }
             }
         }
-        let closing = |headers: &Headers| find(headers, "connection").is_some_and(|v| v.eq_ignore_ascii_case("close"));
+        let closing = |headers: &Headers| {
+            find(headers, "connection").is_some_and(|v| v.eq_ignore_ascii_case("close"))
+        };
         reusable &= !closing(&exchange.response_headers) && !closing(&exchange.request_headers);
         exchange.encoded_size = size;
         let body = decoder.finish(size > 0)?;
@@ -177,10 +196,19 @@ impl H1 {
         let mut total = 0;
         loop {
             let line = self.line().await?;
-            let digits = line.split(|b| *b == b';').next().unwrap_or_default().trim_ascii();
-            let size = std::str::from_utf8(digits).ok().and_then(|d| u64::from_str_radix(d, 16).ok());
+            let digits = line
+                .split(|b| *b == b';')
+                .next()
+                .unwrap_or_default()
+                .trim_ascii();
+            let size = std::str::from_utf8(digits)
+                .ok()
+                .and_then(|d| u64::from_str_radix(d, 16).ok());
             let Some(mut left) = size else {
-                return Err(Error::Malformed { message: "invalid chunk size".into(), raw: line });
+                return Err(Error::Malformed {
+                    message: "invalid chunk size".into(),
+                    raw: line,
+                });
             };
             if left == 0 {
                 while !self.line().await?.is_empty() {}
@@ -205,14 +233,20 @@ fn framing(e: &Exchange) -> Result<Framing, Error> {
     if e.method == "HEAD" || matches!(e.status, 204 | 304) {
         return Ok(Framing::Empty);
     }
-    if find(&e.response_headers, "transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().ends_with("chunked")) {
+    if find(&e.response_headers, "transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().ends_with("chunked"))
+    {
         return Ok(Framing::Chunked);
     }
     match find(&e.response_headers, "content-length") {
-        Some(v) => v.trim().parse().map(Framing::Length).map_err(|_| Error::Malformed {
-            message: "invalid Content-Length".into(),
-            raw: v.as_bytes().to_vec(),
-        }),
+        Some(v) => v
+            .trim()
+            .parse()
+            .map(Framing::Length)
+            .map_err(|_| Error::Malformed {
+                message: "invalid Content-Length".into(),
+                raw: v.as_bytes().to_vec(),
+            }),
         None => Ok(Framing::UntilClose),
     }
 }
@@ -220,7 +254,10 @@ fn framing(e: &Exchange) -> Result<Framing, Error> {
 /// Reads the final response head and skips 1xx ones.
 async fn read_head(read: &mut ReadHalf<Stream>, buffer: &mut BytesMut) -> Result<Head, Error> {
     loop {
-        let malformed = |message: String, buffer: &BytesMut| Error::Malformed { message, raw: buffer.to_vec() };
+        let malformed = |message: String, buffer: &BytesMut| Error::Malformed {
+            message,
+            raw: buffer.to_vec(),
+        };
         let parsed = {
             let mut slots = vec![httparse::EMPTY_HEADER; 256];
             let mut response = httparse::Response::new(&mut slots);
@@ -233,7 +270,11 @@ async fn read_head(read: &mut ReadHalf<Stream>, buffer: &mut BytesMut) -> Result
                         Ok(s) => s.to_owned(),
                         Err(_) => b.iter().map(|b| *b as char).collect(),
                     };
-                    let headers = response.headers.iter().map(|h| (h.name.to_owned(), text(h.value))).collect();
+                    let headers = response
+                        .headers
+                        .iter()
+                        .map(|h| (h.name.to_owned(), text(h.value)))
+                        .collect();
                     let head = Head {
                         minor: response.version.unwrap_or(1),
                         status: response.code.unwrap_or(0),
@@ -253,7 +294,9 @@ async fn read_head(read: &mut ReadHalf<Stream>, buffer: &mut BytesMut) -> Result
                     return Ok(head);
                 }
             }
-            None if buffer.len() > MAX_HEAD => return Err(malformed("the headers are too large".into(), buffer)),
+            None if buffer.len() > MAX_HEAD => {
+                return Err(malformed("the headers are too large".into(), buffer))
+            }
             None => {
                 buffer.reserve(16 * 1024);
                 if read.read_buf(buffer).await? == 0 {

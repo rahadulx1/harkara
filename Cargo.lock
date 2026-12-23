@@ -492,6 +492,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "harkara-auth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "harkara-model",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "harkara-engine"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "echo-server",
+ "futures-util",
+ "harkara-auth",
+ "harkara-http",
+ "harkara-model",
+ "harkara-script",
+ "harkara-vars",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "harkara-formats"
 version = "0.1.0"
 dependencies = [

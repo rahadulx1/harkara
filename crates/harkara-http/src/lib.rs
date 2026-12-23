@@ -32,7 +32,12 @@ pub struct Request {
 impl Request {
     pub fn new(method: &str, url: &str) -> Self {
         let url = Url::parse(url).to_wire(false);
-        Self { method: method.into(), url, headers: vec![], payload: Payload::Empty }
+        Self {
+            method: method.into(),
+            url,
+            headers: vec![],
+            payload: Payload::Empty,
+        }
     }
 }
 
@@ -183,7 +188,9 @@ pub struct Response {
 impl Response {
     /// The exchange that produced the body.
     pub fn last(&self) -> &Exchange {
-        self.exchanges.last().expect("a response has at least one exchange")
+        self.exchanges
+            .last()
+            .expect("a response has at least one exchange")
     }
 
     pub fn total_time(&self) -> Duration {
@@ -198,13 +205,22 @@ pub enum Error {
     #[error("invalid header: {0}")]
     InvalidHeader(String),
     #[error("could not find the host {host}: {source}")]
-    Dns { host: String, source: std::io::Error },
+    Dns {
+        host: String,
+        source: std::io::Error,
+    },
     #[error("could not connect to {address}: {source}")]
-    Connect { address: String, source: std::io::Error },
+    Connect {
+        address: String,
+        source: std::io::Error,
+    },
     #[error("the proxy refused the connection: {0}")]
     Proxy(String),
     #[error("TLS handshake with {host} failed: {source}")]
-    Tls { host: String, source: std::io::Error },
+    Tls {
+        host: String,
+        source: std::io::Error,
+    },
     #[error("certificate problem: {0}")]
     Certificate(String),
     #[error("the server sent a malformed response: {message}")]
@@ -224,7 +240,10 @@ pub enum Error {
 }
 
 pub(crate) fn find<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
 }
 
 /// A cheap handle to a connection pool.
@@ -247,17 +266,27 @@ impl Client {
     ) -> Result<Response, Error> {
         let work = self.follow(request, settings, jar);
         match settings.timeout {
-            Some(t) => tokio::time::timeout(t, work).await.map_err(|_| Error::Timeout(t))?,
+            Some(t) => tokio::time::timeout(t, work)
+                .await
+                .map_err(|_| Error::Timeout(t))?,
             None => work.await,
         }
     }
 
-    async fn follow(&self, mut request: Request, s: &Settings, jar: Option<&CookieJar>) -> Result<Response, Error> {
+    async fn follow(
+        &self,
+        mut request: Request,
+        s: &Settings,
+        jar: Option<&CookieJar>,
+    ) -> Result<Response, Error> {
         let mut exchanges: Vec<Exchange> = vec![];
         loop {
             let (exchange, body) = self.once(&request, s, jar).await?;
             if let Some(jar) = jar {
-                let cookies = exchange.response_headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"));
+                let cookies = exchange
+                    .response_headers
+                    .iter()
+                    .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"));
                 for (_, value) in cookies {
                     jar.store(value, &request.url.href);
                 }
@@ -276,7 +305,12 @@ impl Client {
         }
     }
 
-    async fn once(&self, request: &Request, s: &Settings, jar: Option<&CookieJar>) -> Result<(Exchange, Body), Error> {
+    async fn once(
+        &self,
+        request: &Request,
+        s: &Settings,
+        jar: Option<&CookieJar>,
+    ) -> Result<(Exchange, Body), Error> {
         let start = Instant::now();
         let url = &request.url;
         if url.host.is_empty() || !matches!(url.scheme.as_str(), "http" | "https") {
@@ -287,7 +321,10 @@ impl Client {
             headers.push(("Host".into(), url.authority.clone()));
         }
         if let Some(cookies) = jar.map(|j| j.header(&url.href)).filter(|c| !c.is_empty()) {
-            match headers.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("cookie")) {
+            match headers
+                .iter_mut()
+                .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+            {
                 Some((_, v)) => *v = format!("{v}; {cookies}"),
                 None => headers.push(("Cookie".into(), cookies)),
             }
@@ -300,7 +337,10 @@ impl Client {
         }
         // A pooled connection may have been closed by the server a moment ago. Retrying is only
         // safe when repeating the request cannot repeat an action.
-        let repeatable = matches!(request.method.as_str(), "GET" | "HEAD" | "OPTIONS" | "PUT" | "DELETE" | "TRACE");
+        let repeatable = matches!(
+            request.method.as_str(),
+            "GET" | "HEAD" | "OPTIONS" | "PUT" | "DELETE" | "TRACE"
+        );
         loop {
             let connection = self.pool.get(url, s).await?;
             let reused = connection.reused;
@@ -365,7 +405,9 @@ fn redirect(request: &mut Request, location: &str, status: u16, s: &Settings) {
     if s.send_referer {
         remove.push("referer");
     }
-    request.headers.retain(|(k, _)| !remove.iter().any(|r| k.eq_ignore_ascii_case(r)));
+    request
+        .headers
+        .retain(|(k, _)| !remove.iter().any(|r| k.eq_ignore_ascii_case(r)));
     if s.send_referer {
         request.headers.push(("Referer".into(), previous.href));
     }

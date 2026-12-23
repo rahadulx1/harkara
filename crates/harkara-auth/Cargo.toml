@@ -1,0 +1,11 @@
+[package]
+name = "harkara-auth"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+harkara-model.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

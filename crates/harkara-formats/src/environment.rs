@@ -17,7 +17,10 @@ impl Environment {
         if !shared["values"].is_array() {
             return Err(ImportError::NotACollection);
         }
-        Ok(Self { shared, local: Map::new() })
+        Ok(Self {
+            shared,
+            local: Map::new(),
+        })
     }
 
     pub fn name(&self) -> &str {
@@ -40,7 +43,10 @@ impl Environment {
     /// Variables marked secret, so an export can warn about them.
     pub fn secret_keys(&self) -> Vec<&str> {
         let values = self.shared["values"].as_array().into_iter().flatten();
-        values.filter(|v| v["type"] == "secret").filter_map(|v| v["key"].as_str()).collect()
+        values
+            .filter(|v| v["type"] == "secret")
+            .filter_map(|v| v["key"].as_str())
+            .collect()
     }
 
     /// Postman's JSON, with shared values only.

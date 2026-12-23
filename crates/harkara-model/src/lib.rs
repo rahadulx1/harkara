@@ -41,7 +41,9 @@ fn take_items(fields: &mut Fields) -> Option<Vec<Node>> {
     if !slot.is_array() {
         return None;
     }
-    let Value::Array(items) = slot.take() else { unreachable!() };
+    let Value::Array(items) = slot.take() else {
+        unreachable!()
+    };
     Some(items.into_iter().map(Node::from_value).collect())
 }
 
@@ -52,23 +54,36 @@ fn put_items(fields: &Fields, items: &[Node]) -> Value {
 }
 
 fn text(fields: &Fields, key: &str) -> String {
-    fields.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+    fields
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn scripts(fields: &Fields, listen: &str) -> Vec<Script> {
     let events = fields.get("event").and_then(Value::as_array);
-    events.into_iter().flatten().filter_map(|e| Script::from_event(e, listen)).collect()
+    events
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Script::from_event(e, listen))
+        .collect()
 }
 
 impl Collection {
     pub fn new(name: &str) -> Self {
         let info = serde_json::json!({"name": name});
-        Self { fields: Map::from_iter([("info".into(), info), ("item".into(), Value::Null)]), items: vec![] }
+        Self {
+            fields: Map::from_iter([("info".into(), info), ("item".into(), Value::Null)]),
+            items: vec![],
+        }
     }
 
     /// Returns `None` when the value has no `item` array.
     pub fn from_value(value: Value) -> Option<Self> {
-        let Value::Object(mut fields) = value else { return None };
+        let Value::Object(mut fields) = value else {
+            return None;
+        };
         let items = take_items(&mut fields)?;
         Some(Self { fields, items })
     }
@@ -78,7 +93,10 @@ impl Collection {
     }
 
     pub fn name(&self) -> &str {
-        self.fields.get("info").and_then(|i| i["name"].as_str()).unwrap_or_default()
+        self.fields
+            .get("info")
+            .and_then(|i| i["name"].as_str())
+            .unwrap_or_default()
     }
 
     pub fn auth(&self) -> Option<Auth> {
@@ -142,7 +160,12 @@ impl Folder {
 impl RequestItem {
     pub fn new(name: &str, request: &Request) -> Self {
         let name = Value::String(name.into());
-        Self { fields: Map::from_iter([("name".into(), name), ("request".into(), request.to_value())]) }
+        Self {
+            fields: Map::from_iter([
+                ("name".into(), name),
+                ("request".into(), request.to_value()),
+            ]),
+        }
     }
 
     pub fn id(&self) -> String {
@@ -168,6 +191,8 @@ impl RequestItem {
 
     /// `protocolProfileBehavior`, or null.
     pub fn behavior(&self) -> &Value {
-        self.fields.get("protocolProfileBehavior").unwrap_or(&Value::Null)
+        self.fields
+            .get("protocolProfileBehavior")
+            .unwrap_or(&Value::Null)
     }
 }

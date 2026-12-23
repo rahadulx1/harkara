@@ -67,7 +67,9 @@ impl Write for Spool {
 
 impl Spool {
     fn finish(self) -> io::Result<Body> {
-        let Some(file) = self.file else { return Ok(self.memory.into()) };
+        let Some(file) = self.file else {
+            return Ok(self.memory.into());
+        };
         // SAFETY: the file is private to this process and lives as long as the map. Another
         // process truncating our temp file is outside what we guard against.
         let map = unsafe { Mmap::map(file.as_file())? };
@@ -90,13 +92,22 @@ pub(crate) enum Decoder {
 impl Decoder {
     pub fn new(encoding: Option<&str>) -> Result<Self, Error> {
         let spool = Spool::default();
-        Ok(match encoding.unwrap_or_default().trim().to_ascii_lowercase().as_str() {
-            "gzip" | "x-gzip" => Self::Gzip(Box::new(flate2::write::MultiGzDecoder::new(spool))),
-            "deflate" => Self::DeflateUnknown,
-            "br" => Self::Brotli(Box::new(brotli::DecompressorWriter::new(spool, 4096))),
-            "zstd" => Self::Zstd(Box::new(zstd::stream::write::Decoder::new(spool)?)),
-            _ => Self::Plain(spool),
-        })
+        Ok(
+            match encoding
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "gzip" | "x-gzip" => {
+                    Self::Gzip(Box::new(flate2::write::MultiGzDecoder::new(spool)))
+                }
+                "deflate" => Self::DeflateUnknown,
+                "br" => Self::Brotli(Box::new(brotli::DecompressorWriter::new(spool, 4096))),
+                "zstd" => Self::Zstd(Box::new(zstd::stream::write::Decoder::new(spool)?)),
+                _ => Self::Plain(spool),
+            },
+        )
     }
 
     pub fn push(&mut self, data: &[u8]) -> Result<(), Error> {
@@ -131,9 +142,12 @@ impl Decoder {
             Self::Gzip(w) => w.finish().map_err(Error::Decode)?,
             Self::Zlib(w) => w.finish().map_err(Error::Decode)?,
             Self::Deflate(w) => w.finish().map_err(Error::Decode)?,
-            Self::Brotli(w) => w
-                .into_inner()
-                .map_err(|_| Error::Decode(io::Error::new(io::ErrorKind::UnexpectedEof, "brotli data ended early")))?,
+            Self::Brotli(w) => w.into_inner().map_err(|_| {
+                Error::Decode(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "brotli data ended early",
+                ))
+            })?,
             Self::Zstd(mut w) => {
                 w.flush().map_err(Error::Decode)?;
                 w.into_inner()

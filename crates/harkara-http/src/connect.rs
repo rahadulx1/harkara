@@ -1,10 +1,16 @@
-use crate::{body::Body, h1::H1, h2_client, tls, Error, Exchange, HttpVersion, Payload, Proxy, Request, Settings, Timing};
+use crate::{
+    body::Body, h1::H1, h2_client, tls, Error, Exchange, HttpVersion, Payload, Proxy, Request,
+    Settings, Timing,
+};
 use base64::{prelude::BASE64_STANDARD, Engine};
 use bytes::Bytes;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use harkara_model::url::WireUrl;
 use rustls::{pki_types::ServerName, ClientConfig};
-use std::{collections::HashMap, io, net::SocketAddr, sync::Arc, sync::Mutex, time::Duration, time::Instant};
+use std::{
+    collections::HashMap, io, net::SocketAddr, sync::Arc, sync::Mutex, time::Duration,
+    time::Instant,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
@@ -114,7 +120,10 @@ impl Pool {
         let list = idle.entry(connection.key.clone()).or_default();
         list.retain(|i| i.since.elapsed() < IDLE_LIMIT);
         if list.len() < IDLE_PER_HOST {
-            list.push(Idle { connection, since: Instant::now() });
+            list.push(Idle {
+                connection,
+                since: Instant::now(),
+            });
         }
     }
 
@@ -140,20 +149,28 @@ impl Pool {
         let (host, dial_port) = match proxy {
             Some(p) => {
                 let (h, port) = p.address.rsplit_once(':').unwrap_or((&p.address, "8080"));
-                (h, port.parse().map_err(|_| Error::Proxy(format!("invalid address {}", p.address)))?)
+                (
+                    h,
+                    port.parse()
+                        .map_err(|_| Error::Proxy(format!("invalid address {}", p.address)))?,
+                )
             }
             None => (url.host.as_str(), port),
         };
         let start = Instant::now();
         let addresses: Vec<_> = tokio::net::lookup_host((host, dial_port))
             .await
-            .map_err(|source| Error::Dns { host: host.into(), source })?
+            .map_err(|source| Error::Dns {
+                host: host.into(),
+                source,
+            })?
             .collect();
         timing.dns = Some(start.elapsed());
         let start = Instant::now();
-        let tcp = dial(&addresses)
-            .await
-            .map_err(|source| Error::Connect { address: format!("{host}:{dial_port}"), source })?;
+        let tcp = dial(&addresses).await.map_err(|source| Error::Connect {
+            address: format!("{host}:{dial_port}"),
+            source,
+        })?;
         timing.connect = Some(start.elapsed());
         tcp.set_nodelay(true)?;
         let remote = tcp.peer_addr().ok();
@@ -163,31 +180,57 @@ impl Pool {
         let mut use_h2 = false;
         if let Some(tls_key) = &key.tls {
             if let Some(p) = forward_proxy.take() {
-                let target = format!("{}:{port}", url.authority.trim_end_matches(&format!(":{port}")));
-                stream = H1::new(stream).tunnel(&target, proxy_authorization(&p)).await?;
+                let target = format!(
+                    "{}:{port}",
+                    url.authority.trim_end_matches(&format!(":{port}"))
+                );
+                stream = H1::new(stream)
+                    .tunnel(&target, proxy_authorization(&p))
+                    .await?;
             }
             let start = Instant::now();
-            let failed = |source| Error::Tls { host: url.host.clone(), source };
+            let failed = |source| Error::Tls {
+                host: url.host.clone(),
+                source,
+            };
             let name = ServerName::try_from(url.host.clone())
                 .map_err(|e| failed(io::Error::new(io::ErrorKind::InvalidInput, e)))?;
             let connector = tokio_rustls::TlsConnector::from(self.tls_config(tls_key, s)?);
             let secured = connector.connect(name, stream).await.map_err(failed)?;
             timing.tls = Some(start.elapsed());
             let session = secured.get_ref().1;
-            tls_version = session.protocol_version().and_then(|v| v.as_str()).map(|v| v.replace('_', "."));
+            tls_version = session
+                .protocol_version()
+                .and_then(|v| v.as_str())
+                .map(|v| v.replace('_', "."));
             use_h2 = session.alpn_protocol() == Some(b"h2");
             stream = Box::new(secured);
         } else if s.version == HttpVersion::Http2 {
             use_h2 = true;
         }
-        let wire = if use_h2 { Wire::H2(h2_client::handshake(stream).await?) } else { Wire::H1(H1::new(stream)) };
-        Ok(Connection { wire, key, forward_proxy, timing, remote, reused: false, tls: tls_version })
+        let wire = if use_h2 {
+            Wire::H2(h2_client::handshake(stream).await?)
+        } else {
+            Wire::H1(H1::new(stream))
+        };
+        Ok(Connection {
+            wire,
+            key,
+            forward_proxy,
+            timing,
+            remote,
+            reused: false,
+            tls: tls_version,
+        })
     }
 }
 
 fn proxy_authorization(p: &Proxy) -> Option<String> {
     let (user, password) = p.credentials.as_ref()?;
-    Some(format!("Basic {}", BASE64_STANDARD.encode(format!("{user}:{password}"))))
+    Some(format!(
+        "Basic {}",
+        BASE64_STANDARD.encode(format!("{user}:{password}"))
+    ))
 }
 
 /// Tries every address, starting the next one early when the first is slow.
@@ -208,7 +251,10 @@ async fn dial(addresses: &[SocketAddr]) -> io::Result<TcpStream> {
             }
         }
     }
-    Err(io::Error::new(io::ErrorKind::NotFound, "the name has no addresses"))
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "the name has no addresses",
+    ))
 }
 
 impl Connection {
@@ -223,14 +269,21 @@ impl Connection {
     }
 
     /// Sends one request, fills in the exchange, and returns the connection to the pool.
-    pub async fn run(mut self, pool: &Pool, request: &Request, exchange: &mut Exchange) -> Result<Body, Error> {
+    pub async fn run(
+        mut self,
+        pool: &Pool,
+        request: &Request,
+        exchange: &mut Exchange,
+    ) -> Result<Body, Error> {
         let body = match &mut self.wire {
             Wire::H1(h1) => {
                 let mut target = request.url.path_and_query.clone();
                 if let Some(p) = &self.forward_proxy {
                     target = format!("{}://{}{target}", request.url.scheme, request.url.authority);
                     if let Some(value) = proxy_authorization(p) {
-                        exchange.request_headers.push(("Proxy-Authorization".into(), value));
+                        exchange
+                            .request_headers
+                            .push(("Proxy-Authorization".into(), value));
                     }
                 }
                 let (body, reusable) = h1.run(&target, &request.payload, exchange).await?;

@@ -5,51 +5,325 @@
 use chrono::{Duration, Local, SecondsFormat, Utc};
 use rand::{rngs::ThreadRng, RngExt};
 
-const FIRST: &[&str] = &["Amina", "Carlos", "Dalia", "Elena", "Farid", "Grace", "Hiro", "Ines", "Jonas", "Kavya", "Liam", "Mei", "Nadia", "Omar", "Priya", "Rafi", "Sofia", "Tariq", "Uma", "Yusuf"];
-const LAST: &[&str] = &["Ahmed", "Bauer", "Chowdhury", "Diaz", "Eriksen", "Fischer", "Garcia", "Haque", "Ito", "Jensen", "Khan", "Lopez", "Miller", "Novak", "Okafor", "Patel", "Rahman", "Silva", "Tanaka", "Weber"];
-const CITY: &[&str] = &["Dhaka", "Lisbon", "Osaka", "Toronto", "Nairobi", "Oslo", "Lima", "Austin", "Leeds", "Pune"];
-const COUNTRY: &[(&str, &str)] = &[("Bangladesh", "BD"), ("Portugal", "PT"), ("Japan", "JP"), ("Canada", "CA"), ("Kenya", "KE"), ("Norway", "NO"), ("Peru", "PE"), ("Germany", "DE")];
+const FIRST: &[&str] = &[
+    "Amina", "Carlos", "Dalia", "Elena", "Farid", "Grace", "Hiro", "Ines", "Jonas", "Kavya",
+    "Liam", "Mei", "Nadia", "Omar", "Priya", "Rafi", "Sofia", "Tariq", "Uma", "Yusuf",
+];
+const LAST: &[&str] = &[
+    "Ahmed",
+    "Bauer",
+    "Chowdhury",
+    "Diaz",
+    "Eriksen",
+    "Fischer",
+    "Garcia",
+    "Haque",
+    "Ito",
+    "Jensen",
+    "Khan",
+    "Lopez",
+    "Miller",
+    "Novak",
+    "Okafor",
+    "Patel",
+    "Rahman",
+    "Silva",
+    "Tanaka",
+    "Weber",
+];
+const CITY: &[&str] = &[
+    "Dhaka", "Lisbon", "Osaka", "Toronto", "Nairobi", "Oslo", "Lima", "Austin", "Leeds", "Pune",
+];
+const COUNTRY: &[(&str, &str)] = &[
+    ("Bangladesh", "BD"),
+    ("Portugal", "PT"),
+    ("Japan", "JP"),
+    ("Canada", "CA"),
+    ("Kenya", "KE"),
+    ("Norway", "NO"),
+    ("Peru", "PE"),
+    ("Germany", "DE"),
+];
 const STREET: &[&str] = &["Street", "Avenue", "Road", "Lane", "Drive", "Court", "Way"];
-const COLOR: &[&str] = &["red", "green", "blue", "yellow", "purple", "teal", "orange", "indigo", "silver", "black"];
-const DEPARTMENT: &[&str] = &["Books", "Garden", "Electronics", "Toys", "Grocery", "Shoes", "Music", "Health"];
-const PRODUCT_ADJ: &[&str] = &["Handmade", "Refined", "Practical", "Sleek", "Rustic", "Compact", "Durable"];
-const MATERIAL: &[&str] = &["Steel", "Wooden", "Cotton", "Granite", "Rubber", "Plastic", "Bamboo"];
-const PRODUCT: &[&str] = &["Chair", "Lamp", "Keyboard", "Table", "Shirt", "Bike", "Bottle", "Clock"];
+const COLOR: &[&str] = &[
+    "red", "green", "blue", "yellow", "purple", "teal", "orange", "indigo", "silver", "black",
+];
+const DEPARTMENT: &[&str] = &[
+    "Books",
+    "Garden",
+    "Electronics",
+    "Toys",
+    "Grocery",
+    "Shoes",
+    "Music",
+    "Health",
+];
+const PRODUCT_ADJ: &[&str] = &[
+    "Handmade",
+    "Refined",
+    "Practical",
+    "Sleek",
+    "Rustic",
+    "Compact",
+    "Durable",
+];
+const MATERIAL: &[&str] = &[
+    "Steel", "Wooden", "Cotton", "Granite", "Rubber", "Plastic", "Bamboo",
+];
+const PRODUCT: &[&str] = &[
+    "Chair", "Lamp", "Keyboard", "Table", "Shirt", "Bike", "Bottle", "Clock",
+];
 const COMPANY_SUFFIX: &[&str] = &["Inc", "LLC", "Group", "and Sons"];
-const CATCH_ADJ: &[&str] = &["Adaptive", "Balanced", "Configurable", "Distributed", "Ergonomic", "Integrated", "Streamlined"];
-const CATCH_DESC: &[&str] = &["asynchronous", "bifurcated", "context-sensitive", "modular", "real-time", "scalable", "static"];
-const CATCH_NOUN: &[&str] = &["adapter", "analyzer", "framework", "protocol", "toolset", "workforce", "interface"];
-const BS_BUZZ: &[&str] = &["deliver", "embrace", "enable", "optimize", "scale", "streamline", "transform"];
-const BS_ADJ: &[&str] = &["cross-platform", "enterprise", "frictionless", "global", "open-source", "scalable"];
-const BS_NOUN: &[&str] = &["channels", "communities", "markets", "networks", "platforms", "systems"];
-const DB_COLUMN: &[&str] = &["id", "name", "email", "status", "createdAt", "updatedAt", "token", "category"];
-const DB_TYPE: &[&str] = &["int", "varchar", "text", "date", "boolean", "decimal", "timestamp"];
-const DB_COLLATION: &[&str] = &["utf8_unicode_ci", "utf8_general_ci", "utf8_bin", "ascii_bin"];
+const CATCH_ADJ: &[&str] = &[
+    "Adaptive",
+    "Balanced",
+    "Configurable",
+    "Distributed",
+    "Ergonomic",
+    "Integrated",
+    "Streamlined",
+];
+const CATCH_DESC: &[&str] = &[
+    "asynchronous",
+    "bifurcated",
+    "context-sensitive",
+    "modular",
+    "real-time",
+    "scalable",
+    "static",
+];
+const CATCH_NOUN: &[&str] = &[
+    "adapter",
+    "analyzer",
+    "framework",
+    "protocol",
+    "toolset",
+    "workforce",
+    "interface",
+];
+const BS_BUZZ: &[&str] = &[
+    "deliver",
+    "embrace",
+    "enable",
+    "optimize",
+    "scale",
+    "streamline",
+    "transform",
+];
+const BS_ADJ: &[&str] = &[
+    "cross-platform",
+    "enterprise",
+    "frictionless",
+    "global",
+    "open-source",
+    "scalable",
+];
+const BS_NOUN: &[&str] = &[
+    "channels",
+    "communities",
+    "markets",
+    "networks",
+    "platforms",
+    "systems",
+];
+const DB_COLUMN: &[&str] = &[
+    "id",
+    "name",
+    "email",
+    "status",
+    "createdAt",
+    "updatedAt",
+    "token",
+    "category",
+];
+const DB_TYPE: &[&str] = &[
+    "int",
+    "varchar",
+    "text",
+    "date",
+    "boolean",
+    "decimal",
+    "timestamp",
+];
+const DB_COLLATION: &[&str] = &[
+    "utf8_unicode_ci",
+    "utf8_general_ci",
+    "utf8_bin",
+    "ascii_bin",
+];
 const DB_ENGINE: &[&str] = &["InnoDB", "MyISAM", "MEMORY", "ARCHIVE"];
-const MONTH: &[&str] = &["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const WEEKDAY: &[&str] = &["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const ACCOUNT: &[&str] = &["Checking", "Savings", "Investment", "Home Loan", "Credit Card", "Auto Loan"];
+const MONTH: &[&str] = &[
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const WEEKDAY: &[&str] = &[
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+const ACCOUNT: &[&str] = &[
+    "Checking",
+    "Savings",
+    "Investment",
+    "Home Loan",
+    "Credit Card",
+    "Auto Loan",
+];
 const TRANSACTION: &[&str] = &["deposit", "withdrawal", "payment", "invoice"];
-const CURRENCY: &[(&str, &str, &str)] = &[("BDT", "Taka", "৳"), ("USD", "US Dollar", "$"), ("EUR", "Euro", "€"), ("GBP", "Pound Sterling", "£"), ("JPY", "Yen", "¥")];
-const ABBREVIATION: &[&str] = &["API", "CSS", "HTTP", "JSON", "RAM", "SQL", "SSD", "TCP", "XML"];
-const HACKER_ADJ: &[&str] = &["auxiliary", "digital", "haptic", "mobile", "neural", "optical", "virtual", "wireless"];
-const HACKER_NOUN: &[&str] = &["array", "bandwidth", "capacitor", "firewall", "monitor", "panel", "port", "sensor"];
-const HACKER_VERB: &[(&str, &str)] = &[("back up", "backing up"), ("bypass", "bypassing"), ("compress", "compressing"), ("index", "indexing"), ("parse", "parsing"), ("reboot", "rebooting")];
-const LOREM: &[&str] = &["lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipisci", "velit", "sed", "quia", "non", "numquam", "eius", "modi", "tempora", "magnam", "aliquam", "quaerat", "fugit", "nihil"];
-const WORD: &[&str] = &["array", "bridge", "circuit", "Garden", "matrix", "payment", "Program", "Specialist", "system", "Table", "transmit", "withdrawal"];
+const CURRENCY: &[(&str, &str, &str)] = &[
+    ("BDT", "Taka", "৳"),
+    ("USD", "US Dollar", "$"),
+    ("EUR", "Euro", "€"),
+    ("GBP", "Pound Sterling", "£"),
+    ("JPY", "Yen", "¥"),
+];
+const ABBREVIATION: &[&str] = &[
+    "API", "CSS", "HTTP", "JSON", "RAM", "SQL", "SSD", "TCP", "XML",
+];
+const HACKER_ADJ: &[&str] = &[
+    "auxiliary",
+    "digital",
+    "haptic",
+    "mobile",
+    "neural",
+    "optical",
+    "virtual",
+    "wireless",
+];
+const HACKER_NOUN: &[&str] = &[
+    "array",
+    "bandwidth",
+    "capacitor",
+    "firewall",
+    "monitor",
+    "panel",
+    "port",
+    "sensor",
+];
+const HACKER_VERB: &[(&str, &str)] = &[
+    ("back up", "backing up"),
+    ("bypass", "bypassing"),
+    ("compress", "compressing"),
+    ("index", "indexing"),
+    ("parse", "parsing"),
+    ("reboot", "rebooting"),
+];
+const LOREM: &[&str] = &[
+    "lorem",
+    "ipsum",
+    "dolor",
+    "sit",
+    "amet",
+    "consectetur",
+    "adipisci",
+    "velit",
+    "sed",
+    "quia",
+    "non",
+    "numquam",
+    "eius",
+    "modi",
+    "tempora",
+    "magnam",
+    "aliquam",
+    "quaerat",
+    "fugit",
+    "nihil",
+];
+const WORD: &[&str] = &[
+    "array",
+    "bridge",
+    "circuit",
+    "Garden",
+    "matrix",
+    "payment",
+    "Program",
+    "Specialist",
+    "system",
+    "Table",
+    "transmit",
+    "withdrawal",
+];
 const TLD: &[&str] = &["com", "net", "org", "info", "biz", "name"];
-const JOB_DESC: &[&str] = &["Lead", "Senior", "District", "Regional", "Global", "Internal", "Principal"];
-const JOB_AREA: &[&str] = &["Accounts", "Brand", "Creative", "Data", "Identity", "Marketing", "Operations", "Security"];
-const JOB_TYPE: &[&str] = &["Analyst", "Architect", "Consultant", "Coordinator", "Engineer", "Executive", "Manager"];
-const COMMON_FILE: &[(&str, &str)] = &[("pdf", "application/pdf"), ("mp3", "audio/mpeg"), ("png", "image/png"), ("jpeg", "image/jpeg"), ("gif", "image/gif"), ("html", "text/html"), ("mp4", "video/mp4")];
-const DIRECTORY: &[&str] = &["/usr/share", "/var/log", "/opt/bin", "/home/user", "/etc/defaults", "/tmp"];
+const JOB_DESC: &[&str] = &[
+    "Lead",
+    "Senior",
+    "District",
+    "Regional",
+    "Global",
+    "Internal",
+    "Principal",
+];
+const JOB_AREA: &[&str] = &[
+    "Accounts",
+    "Brand",
+    "Creative",
+    "Data",
+    "Identity",
+    "Marketing",
+    "Operations",
+    "Security",
+];
+const JOB_TYPE: &[&str] = &[
+    "Analyst",
+    "Architect",
+    "Consultant",
+    "Coordinator",
+    "Engineer",
+    "Executive",
+    "Manager",
+];
+const COMMON_FILE: &[(&str, &str)] = &[
+    ("pdf", "application/pdf"),
+    ("mp3", "audio/mpeg"),
+    ("png", "image/png"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("html", "text/html"),
+    ("mp4", "video/mp4"),
+];
+const DIRECTORY: &[&str] = &[
+    "/usr/share",
+    "/var/log",
+    "/opt/bin",
+    "/home/user",
+    "/etc/defaults",
+    "/tmp",
+];
 const LOCALE: &[&str] = &["en", "bn", "de", "es", "fr", "ja", "pt", "ar", "hi"];
 const AGENT: &[&str] = &[
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
     "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
 ];
-const IMAGES: &[&str] = &["Abstract", "Animals", "Business", "Cats", "City", "Food", "Nightlife", "Fashion", "People", "Nature", "Sports", "Transport"];
+const IMAGES: &[&str] = &[
+    "Abstract",
+    "Animals",
+    "Business",
+    "Cats",
+    "City",
+    "Food",
+    "Nightlife",
+    "Fashion",
+    "People",
+    "Nature",
+    "Sports",
+    "Transport",
+];
 const DIGITS: &str = "0123456789";
 const HEX: &str = "0123456789abcdef";
 const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -68,7 +342,9 @@ impl Gen {
     }
 
     fn chars(&mut self, alphabet: &str, n: usize) -> String {
-        (0..n).map(|_| self.pick(alphabet.as_bytes()) as char).collect()
+        (0..n)
+            .map(|_| self.pick(alphabet.as_bytes()) as char)
+            .collect()
     }
 
     fn many(&mut self, n: u32, separator: &str, mut f: impl FnMut(&mut Self) -> String) -> String {
@@ -87,7 +363,12 @@ impl Gen {
     }
 
     fn user(&mut self) -> String {
-        format!("{}_{}{}", self.pick(FIRST), self.pick(LAST), self.int(1, 99))
+        format!(
+            "{}_{}{}",
+            self.pick(FIRST),
+            self.pick(LAST),
+            self.int(1, 99)
+        )
     }
 
     fn domain_word(&mut self) -> String {
@@ -99,7 +380,11 @@ impl Gen {
     }
 
     fn slug(&mut self) -> String {
-        format!("{}_{}", self.pick(WORD).to_lowercase(), self.pick(WORD).to_lowercase())
+        format!(
+            "{}_{}",
+            self.pick(WORD).to_lowercase(),
+            self.pick(WORD).to_lowercase()
+        )
     }
 
     fn date(&mut self, low_minutes: i64, high_minutes: i64) -> String {
@@ -117,9 +402,15 @@ pub fn generate(name: &str) -> Option<String> {
     let name = name.strip_prefix('$')?;
     let g = &mut Gen(rand::rng());
     const YEAR: i64 = 365 * 24 * 60;
-    if let Some(topic) = name.strip_prefix("random").and_then(|n| n.strip_suffix("Image")) {
+    if let Some(topic) = name
+        .strip_prefix("random")
+        .and_then(|n| n.strip_suffix("Image"))
+    {
         if IMAGES.contains(&topic) {
-            return Some(format!("http://placeimg.com/640/480/{}", topic.to_lowercase()));
+            return Some(format!(
+                "http://placeimg.com/640/480/{}",
+                topic.to_lowercase()
+            ));
         }
     }
     Some(match name {
