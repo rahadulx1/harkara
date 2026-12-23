@@ -243,6 +243,12 @@ impl Harkara {
                 }
                 self.ask_variables(cx);
             }
+            Event::OpenUrl(url) => cx.open_url(&url),
+            Event::Token { tab, result } => {
+                if let Some(request) = self.request(tab) {
+                    request.update(cx, |r, cx| r.set_token_result(result, cx));
+                }
+            }
             Event::RunStep { tab, step } => {
                 if let Some(runner) = self.runner(tab) {
                     runner.update(cx, |r, cx| r.step(step, cx));
@@ -410,6 +416,25 @@ impl Harkara {
                 });
             }
             RequestEvent::Cancel => this.send(Command::Cancel(id)),
+            RequestEvent::CancelToken => this.send(Command::CancelToken(id)),
+            RequestEvent::GetToken => {
+                let tab = tab.read(cx);
+                this.send(Command::GetToken {
+                    tab: id,
+                    item_id: tab.item_id.clone(),
+                    auth: tab.auth_value(),
+                    environment: this.environment.clone(),
+                });
+            }
+            RequestEvent::ForgetToken => {
+                let tab = tab.read(cx);
+                this.send(Command::ForgetToken {
+                    tab: id,
+                    item_id: tab.item_id.clone(),
+                    auth: tab.auth_value(),
+                    environment: this.environment.clone(),
+                });
+            }
         });
         self.tabs.push(Tab {
             id,

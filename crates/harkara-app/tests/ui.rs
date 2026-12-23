@@ -469,3 +469,31 @@ fn a_collection_can_be_run(cx: &mut TestAppContext) {
     assert!(ui.has("Iteration 2: List users, failed"));
     assert!(ui.has("Iteration 2: Create order, passed"));
 }
+
+#[gpui_kit::test]
+fn an_oauth_token_can_be_fetched_from_the_auth_tab(cx: &mut TestAppContext) {
+    let (_rt, host, log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.fill("url", &format!("http://{host}/api"));
+    ui.click("section-auth");
+    ui.click("auth-kind");
+    ui.click_label("OAuth 2.0");
+    ui.click("grant");
+    ui.click_label("Client credentials");
+    ui.fill("auth-accessTokenUrl", &format!("http://{host}/oauth/token"));
+    ui.fill("auth-clientId", "id");
+    ui.click("get-token");
+    ui.until("the token arrives", |w, _| {
+        w.find("token-status")
+            .label()
+            .is_some_and(|l| l.contains("Token received"))
+    });
+    ui.click("send");
+    ui.until("the request arrives", |_, _| log.lock().unwrap().len() == 2);
+    let log = log.lock().unwrap();
+    assert_eq!(
+        log[1].header("authorization"),
+        Some("Bearer at-client_credentials")
+    );
+}

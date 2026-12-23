@@ -151,6 +151,9 @@ async fn execute(
 
 async fn transfer(session: &Session, item: &Item) -> Result<Response, String> {
     let (request, mut auth) = resolve(&item.request, item.auth.as_ref(), &session.variables);
+    if let Some(auth) = &mut auth {
+        crate::oauth2::apply(&session.tokens, &session.client, &session.settings, auth).await?;
+    }
     let jar = (item.behavior["disableCookies"] != true).then_some(&*session.cookies);
     let mut earlier = vec![];
     loop {

@@ -253,11 +253,7 @@ impl Render for RunnerTab {
                             };
                             let last = step.exchanges.last();
                             let status = last.map_or(String::new(), |x| x.status.to_string());
-                            let ms: u128 = step
-                                .exchanges
-                                .iter()
-                                .map(|x| x.timing.total.as_millis())
-                                .sum();
+                            let time = step.exchanges.iter().map(|x| x.timing.total).sum();
                             let first_failure = step
                                 .request_error
                                 .clone()
@@ -279,6 +275,7 @@ impl Render for RunnerTab {
                                     step.iteration + 1,
                                     step.name
                                 )))
+                                .w_full()
                                 .flex()
                                 .items_center()
                                 .gap_3()
@@ -307,7 +304,7 @@ impl Render for RunnerTab {
                                         .w(px(70.))
                                         .flex_none()
                                         .text_color(muted)
-                                        .child(format!("{ms} ms")),
+                                        .child(crate::response::milliseconds(time)),
                                 )
                                 .child(
                                     div()

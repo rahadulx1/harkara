@@ -368,3 +368,138 @@ async fn a_run_can_be_stopped() {
         .await;
     assert_eq!(error.as_deref(), Some("stopped"));
 }
+
+#[tokio::test]
+async fn an_oauth_token_is_fetched_used_and_kept_out_of_the_collection() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let auth = json!({"type": "oauth2", "oauth2": [{"key": "grant_type", "value": "client_credentials"},
+        {"key": "accessTokenUrl", "value": "http://{{host}}/oauth/token"}, {"key": "clientId", "value": "id"}]});
+    let request = json!({"name": "R", "request": {"method": "GET", "url": "http://{{host}}/api", "auth": auth}});
+    app.backend.send(Command::Import(json!({"info": {"name": "C", "schema": "v2.1.0"}, "variable": [{"key": "host", "value": host}], "item": [request]}).to_string()));
+    let item = app
+        .wait(|e| {
+            if let Event::Collections(c) = e {
+                Some(c[0].rows[0].id.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    let get = Command::GetToken {
+        tab: 1,
+        item_id: Some(item.clone()),
+        auth: auth.clone(),
+        environment: None,
+    };
+    app.backend.send(get);
+    let answer = app
+        .wait(|e| {
+            if let Event::Token { tab: 1, result } = e {
+                Some(result.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert!(answer.unwrap().contains("Token received"));
+    drop(app);
+
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::Send {
+        tab: 1,
+        item_id: Some(item.clone()),
+        item: request.clone(),
+        environment: None,
+    });
+    app.wait(|e| matches!(e, Event::Sent { .. }).then_some(()))
+        .await;
+    app.backend.send(Command::ForgetToken {
+        tab: 1,
+        item_id: Some(item.clone()),
+        auth,
+        environment: None,
+    });
+    app.wait(|e| matches!(e, Event::Token { .. }).then_some(()))
+        .await;
+    app.backend.send(Command::Send {
+        tab: 1,
+        item_id: Some(item),
+        item: request,
+        environment: None,
+    });
+    app.wait(|e| matches!(e, Event::Sent { .. }).then_some(()))
+        .await;
+    let log = log.lock().unwrap();
+    assert_eq!(
+        log[1].header("authorization"),
+        Some("Bearer at-client_credentials")
+    );
+    assert_eq!(log[2].header("authorization"), None);
+}
+
+#[tokio::test]
+async fn a_browser_login_opens_a_page_and_can_be_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let auth = json!({"type": "oauth2", "oauth2": [{"key": "authUrl", "value": "http://login.test/a"}, {"key": "clientId", "value": "id"}]});
+    let get = |tab| Command::GetToken {
+        tab,
+        item_id: None,
+        auth: auth.clone(),
+        environment: None,
+    };
+    app.backend.send(get(1));
+    let url = app
+        .wait(|e| {
+            if let Event::OpenUrl(u) = e {
+                Some(u.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert!(url.starts_with("http://login.test/a?response_type=code&client_id=id"));
+    app.backend.send(Command::CancelToken(1));
+    let answer = app
+        .wait(|e| {
+            if let Event::Token { tab: 1, result } = e {
+                Some(result.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(answer, Err("stopped".into()));
+}
+
+#[tokio::test]
+async fn other_formats_can_be_imported() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let openapi = "openapi: 3.0.0\ninfo: {title: Yaml API}\nservers: [{url: https://a.test}]\npaths: {/x: {get: {}}}\n";
+    app.backend.send(Command::Import(openapi.into()));
+    let name = app
+        .wait(|e| {
+            if let Event::Imported { name, .. } = e {
+                Some(name.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(name, "Yaml API");
+    let dump = json!({"collections": [{"info": {"name": "Dumped"}, "item": []}], "environments": [{"name": "E", "values": []}]});
+    app.backend.send(Command::Import(dump.to_string()));
+    let mut found = (false, false);
+    app.wait(|e| {
+        match e {
+            Event::Collections(c) => found.0 |= c.iter().any(|c| c.name == "Dumped"),
+            Event::Environments(e) => found.1 |= e.iter().any(|e| e.name == "E"),
+            _ => {}
+        }
+        (found == (true, true)).then_some(())
+    })
+    .await;
+}

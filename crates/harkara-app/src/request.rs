@@ -41,9 +41,41 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RequestEvent {
+    GetToken,
+    CancelToken,
+    ForgetToken,
     Changed,
     Send,
     Cancel,
+}
+
+/// OAuth 2.0 grant types as Postman stores them.
+const GRANTS: &[(&str, &str)] = &[
+    ("authorization_code", "Authorization code"),
+    (
+        "authorization_code_with_pkce",
+        "Authorization code with PKCE",
+    ),
+    ("client_credentials", "Client credentials"),
+    ("password_credentials", "Password"),
+    ("implicit", "Implicit"),
+];
+
+/// Whether a grant type uses an auth field.
+fn grant_uses(grant: &str, field: &str) -> bool {
+    let browser = !matches!(grant, "client_credentials" | "password_credentials");
+    match field {
+        "authUrl" | "redirect_uri" | "state" => browser,
+        "username" | "password" => grant == "password_credentials",
+        "accessTokenUrl" | "clientSecret" | "client_authentication" => grant != "implicit",
+        _ => true,
+    }
+}
+
+/// What the token buttons last did.
+enum TokenState {
+    Waiting,
+    Done(Result<String, String>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -130,9 +162,24 @@ const AUTH: &[AuthKind] = &[
         kind: "oauth2",
         label: "OAuth 2.0",
         fields: &[
-            ("accessToken", "Access token", true),
-            ("headerPrefix", "Header prefix", false),
-            ("addTokenTo", "Add to (header or queryParams)", false),
+            (
+                "accessToken",
+                "Access token (empty uses the fetched one)",
+                true,
+            ),
+            ("authUrl", "Auth URL", false),
+            ("accessTokenUrl", "Access token URL", false),
+            ("clientId", "Client ID", false),
+            ("clientSecret", "Client secret", true),
+            ("username", "Username", false),
+            ("password", "Password", true),
+            ("scope", "Scope", false),
+            ("state", "State", false),
+            (
+                "client_authentication",
+                "Send client as (header or body)",
+                false,
+            ),
         ],
     },
     AuthKind {
@@ -304,6 +351,7 @@ pub struct RequestTab {
     after: Entity<EditorState>,
     editing_after: bool,
     auth: Vec<(&'static str, Entity<InputState>, Subscription)>,
+    token: Option<TokenState>,
     variables: Rc<RefCell<Vec<Variable>>>,
     choice: Option<Choice>,
     pub response: Entity<ResponsePane>,
@@ -355,6 +403,7 @@ impl RequestTab {
             after: editor("javascript", true, window, cx),
             editing_after: true,
             auth: vec![],
+            token: None,
             choice: None,
             response: cx.new(|cx| ResponsePane::new(window, cx)),
             changed: draft.is_changed() || item_id.is_none(),
@@ -814,12 +863,15 @@ impl RequestTab {
             .iter()
             .find(|a| a.kind == kind)
             .map_or(&[][..], |a| a.fields);
+        let grant = self.draft.auth_field("grant_type");
         let rows = self
             .auth
             .iter()
             .zip(fields)
-            .map(|((_, input, _), (_, label, secret))| {
-                let field = Input::new(input).small().aria_label(*label);
+            .filter(|(_, (key, ..))| kind != "oauth2" || grant_uses(&grant, key))
+            .map(|((_, input, _), (key, label, secret))| {
+                let id = SharedString::from(format!("auth-{key}"));
+                let field = Input::new(input).id(id).small().aria_label(*label);
                 div()
                     .flex()
                     .items_center()
@@ -837,8 +889,99 @@ impl RequestTab {
             .flex_col()
             .gap_2()
             .child(div().flex().child(menu))
+            .when(kind == "oauth2", |d| {
+                d.child(self.render_grant(&grant, cx))
+                    .child(self.render_token(cx))
+            })
             .children(rows)
             .into_any_element()
+    }
+
+    fn render_grant(&self, grant: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = GRANTS
+            .iter()
+            .find(|(k, _)| *k == grant)
+            .unwrap_or(&GRANTS[0]);
+        let tab = cx.entity().downgrade();
+        let menu = Button::new("grant")
+            .small()
+            .label(current.1)
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                for (key, label) in GRANTS {
+                    let tab = tab.clone();
+                    menu = menu.item(PopupMenuItem::new(*label).on_click(move |_, _, cx| {
+                        let _ = tab.update(cx, |t, cx| {
+                            t.draft.set_auth_field("grant_type", key);
+                            t.edited(cx);
+                        });
+                    }));
+                }
+                menu
+            });
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(div().w(px(220.)).text_sm().child("Grant type"))
+            .child(menu)
+    }
+
+    fn render_token(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (text, color) = match &self.token {
+            None => (String::new(), theme.muted_foreground),
+            Some(TokenState::Waiting) => ("Waiting for the token".into(), theme.muted_foreground),
+            Some(TokenState::Done(Ok(text))) => (text.clone(), theme.success),
+            Some(TokenState::Done(Err(e))) => (format!("No token: {e}"), theme.danger),
+        };
+        let text = SharedString::from(text);
+        let waiting = matches!(self.token, Some(TokenState::Waiting));
+        let get = Button::new("get-token").small();
+        let get = match waiting {
+            true => get.label("Cancel").on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(RequestEvent::CancelToken);
+            })),
+            false => get
+                .primary()
+                .label("Get new access token")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.token = Some(TokenState::Waiting);
+                    cx.emit(RequestEvent::GetToken);
+                    cx.notify();
+                })),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(get)
+            .child(
+                Button::new("forget-token")
+                    .small()
+                    .ghost()
+                    .label("Remove token")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::ForgetToken))),
+            )
+            .child(
+                div()
+                    .id("token-status")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .flex_1()
+                    .text_sm()
+                    .text_color(color)
+                    .child(text),
+            )
+    }
+
+    pub fn set_token_result(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
+        self.token = Some(TokenState::Done(result));
+        cx.notify();
+    }
+
+    pub fn auth_value(&self) -> serde_json::Value {
+        self.draft.to_item()["request"]["auth"].clone()
     }
 
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -258,6 +258,24 @@ async fn respond(r: &Received, log: &Log) -> (Vec<u8>, bool) {
             let h = format!("WWW-Authenticate: Digest realm=\"r\", nonce=\"abc\"{qop}, opaque=\"op\"{algorithm}\r\n");
             plain("401 Unauthorized", &h, b"")
         }
+        ["oauth", "token"] => {
+            let body = String::from_utf8_lossy(&r.body);
+            let field = |name: &str| {
+                body.split('&')
+                    .find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
+            };
+            let grant = field("grant_type").unwrap_or_default();
+            if field("scope") == Some("refuse") {
+                let error = json!({"error": "invalid_scope", "error_description": "not allowed"});
+                plain("400 Bad Request", JSON, error.to_string().as_bytes())
+            } else {
+                let mut token = json!({"access_token": format!("at-{grant}"), "token_type": "Bearer", "expires_in": 3600});
+                if grant != "refresh_token" {
+                    token["refresh_token"] = json!("rt");
+                }
+                plain("200 OK", JSON, token.to_string().as_bytes())
+            }
+        }
         ["__log"] => {
             let taken = std::mem::take(&mut *log.lock().expect("log"));
             plain(

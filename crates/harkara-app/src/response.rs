@@ -54,7 +54,7 @@ pub struct ResponsePane {
     _changes: Subscription,
 }
 
-fn milliseconds(d: Duration) -> String {
+pub(crate) fn milliseconds(d: Duration) -> String {
     let ms = d.as_secs_f64() * 1000.0;
     match ms {
         ms if ms >= 10_000.0 => format!("{:.1} s", ms / 1000.0),

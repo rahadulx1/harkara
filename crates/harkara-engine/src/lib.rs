@@ -1,6 +1,7 @@
 //! The request pipeline and the collection runner.
 
 mod build;
+pub mod oauth2;
 mod prepare;
 mod runner;
 mod scripts;
@@ -21,6 +22,8 @@ pub struct Session {
     pub cookies: Arc<CookieJar>,
     pub variables: Variables,
     pub settings: Settings,
+    /// OAuth 2.0 tokens for requests that do not hold one themselves.
+    pub tokens: Arc<oauth2::Tokens>,
     pub(crate) sandbox: Option<Sandbox>,
 }
 
@@ -31,6 +34,7 @@ impl Default for Session {
             cookies: Arc::default(),
             variables: Variables::default(),
             settings: Settings::default(),
+            tokens: Arc::default(),
             sandbox: None,
         }
     }

@@ -3,10 +3,10 @@
 use crate::document::{pretty_json, Document};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
-use harkara_engine::{items, run, send_item, RunEvent, RunOptions, Session};
-use harkara_formats::{export_v21, import_collection, parse_data, Report};
+use harkara_engine::{items, oauth2, run, send_item, RunEvent, RunOptions, Session};
+use harkara_formats::{export_v21, import, parse_data, Report};
 use harkara_http::{Client, CookieJar, Response};
-use harkara_model::{Collection, Fields, Node};
+use harkara_model::{Auth, Collection, Fields, Node};
 use harkara_store::{empty_environment, HistoryEntry, Place, SearchHit, Store, TreeRow};
 use harkara_vars::{Scope, ScopeKind};
 use serde_json::{json, Value};
@@ -23,11 +23,13 @@ use tokio::sync::oneshot;
 const HISTORY_ENTRIES: usize = 2000;
 const HISTORY_SECONDS: i64 = 90 * 24 * 3600;
 const HISTORY_SHOWN: usize = 500;
+/// How long a login page may stay open.
+const LOGIN_LIMIT: Duration = Duration::from_secs(600);
 const SEARCH_RESULTS: usize = 100;
 
 #[derive(Debug, Clone)]
 pub enum Command {
-    /// Text of a collection or environment file.
+    /// Text of a file in any supported format.
     Import(String),
     Export {
         collection: String,
@@ -74,6 +76,20 @@ pub enum Command {
     },
     /// Stops a request or a run.
     Cancel(u64),
+    /// Gets an OAuth 2.0 token for these auth settings, replacing a login that still waits.
+    GetToken {
+        tab: u64,
+        item_id: Option<String>,
+        auth: Value,
+        environment: Option<String>,
+    },
+    CancelToken(u64),
+    ForgetToken {
+        tab: u64,
+        item_id: Option<String>,
+        auth: Value,
+        environment: Option<String>,
+    },
     /// Runs a collection, or one folder or request of it.
     Run {
         tab: u64,
@@ -141,6 +157,13 @@ pub enum Event {
     Variables {
         tab: u64,
         variables: Vec<Variable>,
+    },
+    /// A login page to show in the browser. Always http or https.
+    OpenUrl(String),
+    /// What happened to a token, for people to read.
+    Token {
+        tab: u64,
+        result: Result<String, String>,
     },
     RunStep {
         tab: u64,
@@ -219,6 +242,7 @@ pub struct Outcome {
 enum Message {
     User(Command),
     Done(Box<Finished>),
+    Token(Box<Login>),
     Quit,
 }
 
@@ -230,6 +254,13 @@ struct Finished {
     before: [Scope; 3],
     session: Session,
     result: Done,
+}
+
+/// Names a login, so the end of a replaced one is ignored.
+struct Login {
+    tab: u64,
+    auth: Auth,
+    result: Result<oauth2::Token, String>,
 }
 
 enum Done {
@@ -293,6 +324,9 @@ struct Worker {
     runtime: tokio::runtime::Runtime,
     client: Client,
     cookies: Arc<CookieJar>,
+    tokens: Arc<oauth2::Tokens>,
+    /// Logins that wait for the browser.
+    logins: HashMap<u64, oneshot::Sender<()>>,
     settings: harkara_engine::Settings,
     /// Sessions that wait for the next request, because a script sandbox is slow to start.
     idle: Vec<Session>,
@@ -312,6 +346,7 @@ impl Worker {
             .setting("cookies")?
             .and_then(|c| CookieJar::from_json(&c))
             .unwrap_or_default();
+        let tokens = store.setting("tokens")?.unwrap_or_default();
         let app = store.setting("app")?.unwrap_or_else(|| json!({}));
         let worker = Self {
             settings: engine_settings(&app),
@@ -321,6 +356,8 @@ impl Worker {
                 .build()?,
             client: Client::new(),
             cookies: Arc::new(cookies),
+            tokens: Arc::new(oauth2::Tokens::from_json(&tokens)),
+            logins: HashMap::new(),
             idle: vec![],
             running: HashMap::new(),
             store,
@@ -354,6 +391,7 @@ impl Worker {
             let result = match message {
                 Message::User(command) => self.command(command),
                 Message::Done(finished) => self.finish(*finished),
+                Message::Token(login) => self.finish_token(*login),
                 Message::Quit => break,
             };
             if let Err(e) = result {
@@ -487,6 +525,35 @@ impl Worker {
                     });
                 }
             }
+            Command::GetToken {
+                tab,
+                item_id,
+                auth,
+                environment,
+            } => match self.resolved_auth(&auth, item_id.as_deref(), environment.as_deref()) {
+                Ok(auth) => self.get_token(tab, auth),
+                Err(e) => self.emit(Event::Token {
+                    tab,
+                    result: Err(e.to_string()),
+                }),
+            },
+            Command::CancelToken(tab) => {
+                if let Some(cancel) = self.logins.remove(&tab) {
+                    let _ = cancel.send(());
+                }
+            }
+            Command::ForgetToken {
+                tab,
+                item_id,
+                auth,
+                environment,
+            } => {
+                let auth = self.resolved_auth(&auth, item_id.as_deref(), environment.as_deref())?;
+                self.tokens.remove(&auth);
+                self.save_tokens()?;
+                let result = Ok("Token removed".into());
+                self.emit(Event::Token { tab, result });
+            }
             Command::Run {
                 tab,
                 collection,
@@ -577,21 +644,25 @@ impl Worker {
     }
 
     fn import(&mut self, text: &str) -> Result<(), Failure> {
-        let file: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
-        if file["values"].is_array() && file["info"].is_null() {
-            self.store.add_environment(&self.workspace, &file)?;
+        let found = import(text)?;
+        for environment in &found.environments {
+            self.store
+                .add_environment(&self.workspace, &environment.to_value())?;
             self.emit(Event::Imported {
-                name: plain(&file["name"]),
+                name: environment.name().into(),
                 report: Report::default(),
             });
-            return self.show_environments();
         }
-        let (collection, report) = import_collection(text)?;
-        self.store.add_collection(&self.workspace, &collection)?;
-        self.emit(Event::Imported {
-            name: collection.name().into(),
-            report,
-        });
+        if !found.environments.is_empty() {
+            self.show_environments()?;
+        }
+        for (collection, report) in found.collections {
+            self.store.add_collection(&self.workspace, &collection)?;
+            self.emit(Event::Imported {
+                name: collection.name().into(),
+                report,
+            });
+        }
         self.show_collections()
     }
 
@@ -745,11 +816,79 @@ impl Worker {
         Ok(())
     }
 
+    fn save_tokens(&mut self) -> Result<(), Failure> {
+        Ok(self.store.set_setting("tokens", &self.tokens.to_json())?)
+    }
+
+    /// The auth settings with the variables that a request would see.
+    fn resolved_auth(
+        &self,
+        auth: &Value,
+        item_id: Option<&str>,
+        environment: Option<&str>,
+    ) -> Result<Auth, Failure> {
+        let owner = item_id.map(|id| self.store.collection_of(id)).transpose()?;
+        let scopes = self.scopes(owner.as_deref(), environment)?;
+        let mut variables = harkara_vars::Variables::default();
+        for (kind, scope) in SCOPES.into_iter().zip(scopes) {
+            *variables.scope_mut(kind) = scope;
+        }
+        let auth = Auth::from_value(auth);
+        let (_, auth) = harkara_engine::resolve(&Value::Null, auth.as_ref(), &variables);
+        Ok(auth.ok_or("there are no auth settings")?)
+    }
+
+    fn get_token(&mut self, tab: u64, auth: Auth) {
+        let (cancel, cancelled) = oneshot::channel();
+        // Dropping the old sender ends the login it belongs to.
+        self.logins.insert(tab, cancel);
+        let (events, messages) = (self.events.clone(), self.messages.clone());
+        let (client, settings) = (self.client.clone(), self.settings.clone());
+        self.runtime.spawn(async move {
+            let open = |url: &str| {
+                let _ = events.unbounded_send(Event::OpenUrl(url.into()));
+            };
+            let work = oauth2::get_token(&client, &settings, &auth, &open);
+            let result = tokio::select! {
+                r = tokio::time::timeout(LOGIN_LIMIT, work) => {
+                    r.unwrap_or_else(|_| Err("the login took too long".into()))
+                }
+                replaced = cancelled => match replaced {
+                    Ok(()) => Err("stopped".into()),
+                    Err(_) => return,
+                },
+            };
+            let _ = messages.send(Message::Token(Box::new(Login { tab, auth, result })));
+        });
+    }
+
+    fn finish_token(&mut self, login: Login) -> Result<(), Failure> {
+        self.logins.remove(&login.tab);
+        let result = match login.result {
+            Ok(token) => {
+                let life = token.expires_at.map(|at| (at as i64 - now()) / 60);
+                self.tokens.set(&login.auth, token);
+                self.save_tokens()?;
+                Ok(match life {
+                    Some(m) => format!("Token received. It expires in {m} minutes"),
+                    None => "Token received".into(),
+                })
+            }
+            Err(e) => Err(e),
+        };
+        self.emit(Event::Token {
+            tab: login.tab,
+            result,
+        });
+        Ok(())
+    }
+
     /// A session with these variables, reused when one is free.
     fn session(&mut self, scopes: &[Scope; 3]) -> Session {
         let new = || Session::sharing(self.client.clone(), self.cookies.clone());
         let mut session = self.idle.pop().unwrap_or_else(new);
         session.settings = self.settings.clone();
+        session.tokens = self.tokens.clone();
         session.variables = Default::default();
         for (kind, scope) in SCOPES.into_iter().zip(scopes) {
             *session.variables.scope_mut(kind) = scope.clone();
@@ -870,6 +1009,8 @@ impl Worker {
                 .set_setting("globals", &json!(scope.as_object()))?;
         }
         self.store.set_setting("cookies", &self.cookies.to_json())?;
+        // Sending may have refreshed a token.
+        self.save_tokens()?;
         if let Done::Sent(history, _) = &done.result {
             self.store.add_history(&self.workspace, history)?;
         }

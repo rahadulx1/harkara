@@ -9,3 +9,5 @@ serde_json.workspace = true
 harkara-model.workspace = true
 harkara-vars.workspace = true
 thiserror.workspace = true
+roxmltree = "0.21"
+serde-saphyr = "3"

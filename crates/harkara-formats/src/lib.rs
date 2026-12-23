@@ -3,10 +3,12 @@
 pub mod curl;
 mod data;
 mod environment;
+mod import;
 mod postman;
 
 pub use data::parse_data;
 pub use environment::Environment;
+pub use import::{import, Import};
 pub use postman::{export_v21, import_collection, V21_SCHEMA};
 
 #[derive(Debug, thiserror::Error)]
@@ -15,7 +17,7 @@ pub enum ImportError {
     Json(#[from] serde_json::Error),
     #[error("this is a Postman v1 collection; export it again as v2.1")]
     V1,
-    #[error("the file is not a Postman collection or environment")]
+    #[error("the file is not a Postman, OpenAPI, Insomnia, HAR or WSDL file")]
     NotACollection,
 }
 
