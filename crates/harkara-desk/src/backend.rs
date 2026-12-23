@@ -90,6 +90,19 @@ pub enum Command {
         auth: Value,
         environment: Option<String>,
     },
+    /// Opens the settings that a collection or folder shares with its requests.
+    OpenParent {
+        collection: String,
+        folder: Option<String>,
+    },
+    SaveParent {
+        collection: String,
+        folder: Option<String>,
+        /// `event` and `request.auth`, in the shape of a request.
+        item: Value,
+        /// Only used for collections, because folders have none.
+        variables: Vec<EnvironmentRow>,
+    },
     /// Runs a collection, or one folder or request of it.
     Run {
         tab: u64,
@@ -157,6 +170,12 @@ pub enum Event {
     Variables {
         tab: u64,
         variables: Vec<Variable>,
+    },
+    ParentOpened {
+        collection: String,
+        folder: Option<String>,
+        item: Value,
+        variables: Vec<EnvironmentRow>,
     },
     /// A login page to show in the browser. Always http or https.
     OpenUrl(String),
@@ -525,6 +544,38 @@ impl Worker {
                     });
                 }
             }
+            Command::OpenParent { collection, folder } => {
+                let fields = self.parent(&collection, folder.as_deref())?;
+                let name = match &folder {
+                    Some(_) => &fields["name"],
+                    None => &fields["info"]["name"],
+                };
+                let mut item = json!({"name": name, "request": {}});
+                for (from, to) in [("event", "/event"), ("auth", "/request/auth")] {
+                    if !fields[from].is_null() {
+                        put(&mut item, to, fields[from].clone());
+                    }
+                }
+                let variables = match &folder {
+                    Some(_) => vec![],
+                    None => {
+                        let local = self.store.collection_local(&collection)?;
+                        variable_rows(&fields["variable"], local)
+                    }
+                };
+                self.emit(Event::ParentOpened {
+                    collection,
+                    folder,
+                    item,
+                    variables,
+                });
+            }
+            Command::SaveParent {
+                collection,
+                folder,
+                item,
+                variables,
+            } => self.save_parent(&collection, folder.as_deref(), &item, &variables)?,
             Command::GetToken {
                 tab,
                 item_id,
@@ -607,7 +658,7 @@ impl Worker {
                 let local = self.store.environment_local(&id)?;
                 self.emit(Event::EnvironmentOpened {
                     name: plain(&file["name"]),
-                    rows: environment_rows(&file, local),
+                    rows: variable_rows(&file["values"], local),
                     id,
                 });
             }
@@ -675,31 +726,52 @@ impl Worker {
         let mut file = self.store.environment(id)?.to_value();
         let old = file["values"].take();
         file["name"] = name.into();
-        let mut local = Fields::new();
-        let mut values = vec![];
-        for row in rows {
-            // Keep fields this app does not show, such as descriptions.
-            let known = old
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|v| v["key"] == row.key);
-            let mut v = known.cloned().unwrap_or_else(|| json!({"key": row.key}));
-            v["value"] = row.shared.clone();
-            v["enabled"] = row.enabled.into();
-            if row.secret {
-                v["type"] = "secret".into();
-            } else if v["type"] == "secret" || v["type"].is_null() {
-                v["type"] = "default".into();
-            }
-            values.push(v);
-            if let Some(value) = &row.local {
-                local.insert(row.key.clone(), value.clone());
-            }
-        }
+        let (values, local) = merge_rows(&old, rows, false);
         file["values"] = values.into();
         self.store.set_environment(id, &file)?;
         self.store.set_local_values(id, &Value::Object(local))?;
+        Ok(())
+    }
+
+    /// The fields of a collection or folder.
+    fn parent(&self, collection: &str, folder: Option<&str>) -> Result<Value, Failure> {
+        Ok(match folder {
+            Some(id) => self.store.item(id)?,
+            None => self.store.collection_fields(collection)?.into(),
+        })
+    }
+
+    fn save_parent(
+        &mut self,
+        collection: &str,
+        folder: Option<&str>,
+        item: &Value,
+        variables: &[EnvironmentRow],
+    ) -> Result<(), Failure> {
+        let Value::Object(mut fields) = self.parent(collection, folder)? else {
+            return Err("the collection is damaged".into());
+        };
+        for (key, value) in [
+            ("event", &item["event"]),
+            ("auth", &item["request"]["auth"]),
+        ] {
+            match value {
+                Value::Null => fields.shift_remove(key),
+                v => fields.insert(key.into(), v.clone()),
+            };
+        }
+        if let Some(id) = folder {
+            return Ok(self.store.set_item(id, &fields.into())?);
+        }
+        let old = fields.get("variable").cloned().unwrap_or_default();
+        let (values, local) = merge_rows(&old, variables, true);
+        if values.is_empty() {
+            fields.shift_remove("variable");
+        } else {
+            fields.insert("variable".into(), values.into());
+        }
+        self.store.set_collection_fields(collection, &fields)?;
+        self.store.set_collection_local(collection, &local)?;
         Ok(())
     }
 
@@ -827,7 +899,12 @@ impl Worker {
         item_id: Option<&str>,
         environment: Option<&str>,
     ) -> Result<Auth, Failure> {
-        let owner = item_id.map(|id| self.store.collection_of(id)).transpose()?;
+        // The settings of a collection pass its own id.
+        let owner = item_id.map(|id| match self.store.collection_of(id) {
+            Err(_) if self.store.collection_fields(id).is_ok() => Ok(id.to_owned()),
+            found => found,
+        });
+        let owner = owner.transpose()?;
         let scopes = self.scopes(owner.as_deref(), environment)?;
         let mut variables = harkara_vars::Variables::default();
         for (kind, scope) in SCOPES.into_iter().zip(scopes) {
@@ -1064,8 +1141,47 @@ fn changes(before: &Scope, after: &Scope) -> Fields {
     out
 }
 
-fn environment_rows(file: &Value, mut local: Fields) -> Vec<EnvironmentRow> {
-    let shared = file["values"].as_array().into_iter().flatten();
+/// Sets a value inside an object, one or two levels deep.
+fn put(target: &mut Value, pointer: &str, value: Value) {
+    let mut at = target;
+    for key in pointer.split('/').skip(1) {
+        at = &mut at[key];
+    }
+    *at = value;
+}
+
+/// Writes edited rows over the old variables, and returns the local values apart.
+/// Collections mark unused variables as `disabled`, environments as not `enabled`.
+fn merge_rows(old: &Value, rows: &[EnvironmentRow], collection: bool) -> (Vec<Value>, Fields) {
+    let (mut values, mut local) = (vec![], Fields::new());
+    for row in rows {
+        if let Some(value) = &row.local {
+            local.insert(row.key.clone(), value.clone());
+        }
+        // Keep fields this app does not show, such as descriptions.
+        let mut all = old.as_array().into_iter().flatten();
+        let known = all.find(|v| v["key"] == row.key);
+        let mut v = known.cloned().unwrap_or_else(|| json!({"key": row.key}));
+        v["value"] = row.shared.clone();
+        if !collection {
+            v["enabled"] = row.enabled.into();
+        } else if !row.enabled {
+            v["disabled"] = true.into();
+        } else if let Some(v) = v.as_object_mut() {
+            v.shift_remove("disabled");
+        }
+        if row.secret {
+            v["type"] = "secret".into();
+        } else if v["type"] == "secret" || (!collection && v["type"].is_null()) {
+            v["type"] = "default".into();
+        }
+        values.push(v);
+    }
+    (values, local)
+}
+
+fn variable_rows(list: &Value, mut local: Fields) -> Vec<EnvironmentRow> {
+    let shared = list.as_array().into_iter().flatten();
     let mut rows: Vec<_> = shared
         .map(|v| {
             let key = plain(&v["key"]);

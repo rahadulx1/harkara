@@ -73,6 +73,13 @@ fn grant_uses(grant: &str, field: &str) -> bool {
     }
 }
 
+pub struct Parent {
+    pub collection: String,
+    pub folder: Option<String>,
+    /// Collections have variables, folders do not.
+    pub variables: Option<Entity<Table>>,
+}
+
 /// What the token buttons last did.
 enum TokenState {
     Waiting,
@@ -81,6 +88,7 @@ enum TokenState {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
+    Variables,
     Params,
     Auth,
     Headers,
@@ -353,6 +361,8 @@ pub struct RequestTab {
     editing_after: bool,
     auth: Vec<(&'static str, Entity<InputState>, Subscription)>,
     token: Option<TokenState>,
+    /// Set when this edits what a collection or folder shares with its requests.
+    pub parent: Option<Parent>,
     variables: Rc<RefCell<Vec<Variable>>>,
     choice: Option<Choice>,
     pub response: Entity<ResponsePane>,
@@ -405,6 +415,7 @@ impl RequestTab {
             editing_after: true,
             auth: vec![],
             token: None,
+            parent: None,
             choice: None,
             response: cx.new(|cx| ResponsePane::new(window, cx)),
             changed: draft.is_changed() || item_id.is_none(),
@@ -794,6 +805,23 @@ impl RequestTab {
                 .overflow_hidden()
                 .children(items),
         )
+    }
+
+    /// Turns this into the settings of a collection or folder.
+    pub fn set_parent(&mut self, parent: Parent, cx: &mut Context<Self>) {
+        self.section = match parent.variables {
+            Some(_) => Section::Variables,
+            None => Section::Auth,
+        };
+        if let Some(table) = &parent.variables {
+            let changes = cx.subscribe(table, |this, _, event, cx| {
+                if matches!(event, TableEvent::Changed) {
+                    this.edited(cx);
+                }
+            });
+            self._changes.push(changes);
+        }
+        self.parent = Some(parent);
     }
 
     fn render_url_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1252,8 +1280,22 @@ impl Render for RequestTab {
                 Section::Settings,
             ),
         ];
-        let tabs: Vec<_> = sections
+        let variables = self.parent.as_ref().and_then(|p| p.variables.clone());
+        let extra = variables.is_some().then(|| {
+            (
+                "section-variables",
+                "Variables".to_owned(),
+                Section::Variables,
+            )
+        });
+        let is_parent = self.parent.is_some();
+        let tabs: Vec<_> = extra
             .into_iter()
+            .chain(sections)
+            .filter(|(.., section)| {
+                let shared = [Section::Variables, Section::Auth, Section::Scripts];
+                !is_parent || shared.contains(section)
+            })
             .map(|(id, label, section)| {
                 tab_button(id, label, self.section == section).on_click(cx.listener(
                     move |this, _, _, cx| {
@@ -1264,6 +1306,7 @@ impl Render for RequestTab {
             })
             .collect();
         let content = match self.section {
+            Section::Variables => div().children(variables).into_any_element(),
             Section::Params => div()
                 .child(self.params.clone())
                 .when(!self.draft.path_variables.is_empty(), |d| {
@@ -1281,8 +1324,10 @@ impl Render for RequestTab {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.render_url_bar(cx))
-            .children(self.render_used_variables(cx))
+            .when(!is_parent, |d| {
+                d.child(self.render_url_bar(cx))
+                    .children(self.render_used_variables(cx))
+            })
             .child(
                 div()
                     .flex()
@@ -1314,11 +1359,14 @@ impl Render for RequestTab {
                 this.choice = None;
                 cx.notify();
             }))
-            .child(
-                v_resizable("request-split")
-                    .child(resizable_panel().size(px(340.)).child(builder))
-                    .child(resizable_panel().child(self.response.clone())),
-            )
+            .map(|d| match is_parent {
+                true => d.child(builder),
+                false => d.child(
+                    v_resizable("request-split")
+                        .child(resizable_panel().size(px(340.)).child(builder))
+                        .child(resizable_panel().child(self.response.clone())),
+                ),
+            })
             .children(self.render_choice(cx))
     }
 }

@@ -96,6 +96,10 @@ impl Harkara {
                         let menu = entry(menu, &app, "Run", move |a, window, cx| {
                             a.open_runner(i.clone(), None, n.clone(), window, cx);
                         });
+                        let c = id.clone();
+                        let menu = entry(menu, &app, "Edit", move |a, _, _| {
+                            a.send(Command::OpenParent { collection: c.clone(), folder: None });
+                        });
                         let new_item = |item: serde_json::Value| {
                             let id = id.clone();
                             move |a: &mut Harkara, _: &mut Window, _: &mut Context<Harkara>| {
@@ -169,6 +173,10 @@ impl Harkara {
                             let (c, i, n) = (collection.clone(), id.clone(), name.clone());
                             menu = entry(menu, &app, "Run", move |a, window, cx| {
                                 a.open_runner(c.clone(), Some(i.clone()), n.clone(), window, cx);
+                            });
+                            let (c, i) = (collection.clone(), id.clone());
+                            menu = entry(menu, &app, "Edit", move |a, _, _| {
+                                a.send(Command::OpenParent { collection: c.clone(), folder: Some(i.clone()) });
                             });
                             for (label, item) in [
                                 ("Add request", json!({"name": "New request", "request": {"method": "GET", "header": [], "url": ""}})),

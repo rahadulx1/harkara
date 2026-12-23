@@ -2,7 +2,7 @@
 
 use crate::{
     action_button, method_color,
-    request::{RequestEvent, RequestTab},
+    request::{Parent, RequestEvent, RequestTab},
     runner::{RunnerEvent, RunnerTab},
     table::{Table, TableEvent, TableKind},
     CloseTab, CopyAsCurl, Import, NewTab, NextTab, PreviousTab, SaveRequest, Search, SendRequest,
@@ -53,6 +53,8 @@ pub(crate) enum Content {
     Request(Entity<RequestTab>),
     Environment(EnvironmentTab),
     Runner(Entity<RunnerTab>),
+    /// Settings of a collection or folder, with its variables as loaded.
+    Parent(Entity<RequestTab>, Vec<EnvironmentRow>),
 }
 
 pub(crate) struct EnvironmentTab {
@@ -109,6 +111,27 @@ fn shown(value: &Value) -> String {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }
+}
+
+/// The rows of a variables table. Values whose text did not change keep their type.
+fn edited_rows(loaded: &[EnvironmentRow], rows: Vec<Row>) -> Vec<EnvironmentRow> {
+    let keep = |old: Option<&Value>, text: &str| match old {
+        Some(v) if shown(v) == text => v.clone(),
+        _ => text.into(),
+    };
+    let row = |r: Row| {
+        let old = loaded.iter().find(|o| o.key == r.key);
+        let old_local = old.and_then(|o| o.local.as_ref());
+        let hidden = old_local.is_some_and(Value::is_null);
+        EnvironmentRow {
+            shared: keep(old.map(|o| &o.shared), &r.value),
+            local: (hidden || !r.description.is_empty()).then(|| keep(old_local, &r.description)),
+            secret: r.file,
+            enabled: r.enabled,
+            key: r.key,
+        }
+    };
+    rows.into_iter().map(row).collect()
 }
 
 fn environment_table_rows(rows: &[EnvironmentRow]) -> Vec<Row> {
@@ -250,8 +273,19 @@ impl Harkara {
                 self.ask_variables(cx);
             }
             Event::OpenUrl(url) => cx.open_url(&url),
+            Event::ParentOpened {
+                collection,
+                folder,
+                item,
+                variables,
+            } => self.show_parent(collection, folder, item, variables, window, cx),
             Event::Token { tab, result } => {
-                if let Some(request) = self.request(tab) {
+                let parent = self.tabs.iter().find(|t| t.id == tab);
+                let parent = parent.and_then(|t| match &t.content {
+                    Content::Parent(tab, _) => Some(tab.clone()),
+                    _ => None,
+                });
+                if let Some(request) = self.request(tab).or(parent) {
                     request.update(cx, |r, cx| r.set_token_result(result, cx));
                 }
             }
@@ -426,25 +460,7 @@ impl Harkara {
                 });
             }
             RequestEvent::Cancel => this.send(Command::Cancel(id)),
-            RequestEvent::CancelToken => this.send(Command::CancelToken(id)),
-            RequestEvent::GetToken => {
-                let tab = tab.read(cx);
-                this.send(Command::GetToken {
-                    tab: id,
-                    item_id: tab.item_id.clone(),
-                    auth: tab.auth_value(),
-                    environment: this.environment.clone(),
-                });
-            }
-            RequestEvent::ForgetToken => {
-                let tab = tab.read(cx);
-                this.send(Command::ForgetToken {
-                    tab: id,
-                    item_id: tab.item_id.clone(),
-                    auth: tab.auth_value(),
-                    environment: this.environment.clone(),
-                });
-            }
+            event => this.token_event(id, &tab, event, cx),
         });
         self.tabs.push(Tab {
             id,
@@ -528,6 +544,107 @@ impl Harkara {
         self.activate(self.tabs.len() - 1, window, cx);
     }
 
+    fn show_parent(
+        &mut self,
+        collection: String,
+        folder: Option<String>,
+        item: Value,
+        variables: Vec<EnvironmentRow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_same = |t: &Tab| match &t.content {
+            Content::Parent(tab, _) => tab
+                .read(cx)
+                .parent
+                .as_ref()
+                .is_some_and(|p| p.collection == collection && p.folder == folder),
+            _ => false,
+        };
+        if let Some(index) = self.tabs.iter().position(is_same) {
+            self.activate(index, window, cx);
+            return;
+        }
+        let id = self.next_tab;
+        self.next_tab += 1;
+        let owner = folder.clone().unwrap_or_else(|| collection.clone());
+        let table = folder.is_none().then(|| {
+            let rows = environment_table_rows(&variables);
+            cx.new(|cx| Table::new(TableKind::Environment, &rows, window, cx))
+        });
+        let tab = cx.new(|cx| {
+            // The id lets variables and tokens find the collection.
+            let mut tab = RequestTab::new(Some(owner), Draft::from_item(&item), window, cx);
+            let parent = Parent {
+                collection,
+                folder,
+                variables: table,
+            };
+            tab.set_parent(parent, cx);
+            tab
+        });
+        let changes = cx.subscribe(&tab, move |this, tab, event, cx| match event {
+            RequestEvent::Changed => this.save_parent(id, cx),
+            RequestEvent::Send | RequestEvent::Cancel => {}
+            event => this.token_event(id, &tab, event, cx),
+        });
+        self.tabs.push(Tab {
+            id,
+            content: Content::Parent(tab, variables),
+            _changes: vec![changes],
+        });
+        self.activate(self.tabs.len() - 1, window, cx);
+    }
+
+    fn save_parent(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let Content::Parent(tab, loaded) = &tab.content else {
+            return;
+        };
+        let tab = tab.read(cx);
+        let Some(parent) = &tab.parent else {
+            return;
+        };
+        let rows = parent.variables.as_ref().map(|t| t.read(cx).rows());
+        self.send(Command::SaveParent {
+            collection: parent.collection.clone(),
+            folder: parent.folder.clone(),
+            item: tab.draft.to_item(),
+            variables: edited_rows(loaded, rows.unwrap_or_default()),
+        });
+        cx.notify();
+    }
+
+    fn token_event(
+        &mut self,
+        id: u64,
+        tab: &Entity<RequestTab>,
+        event: &RequestEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = tab.read(cx);
+        let (item_id, auth) = (tab.item_id.clone(), tab.auth_value());
+        let environment = self.environment.clone();
+        match event {
+            RequestEvent::CancelToken => self.send(Command::CancelToken(id)),
+            RequestEvent::GetToken => self.send(Command::GetToken {
+                tab: id,
+                item_id,
+                auth,
+                environment,
+            }),
+            RequestEvent::ForgetToken => self.send(Command::ForgetToken {
+                tab: id,
+                item_id,
+                auth,
+                environment,
+            }),
+            _ => {}
+        }
+    }
+
     fn save_environment(&mut self, tab: u64, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab) else {
             return;
@@ -535,24 +652,7 @@ impl Harkara {
         let Content::Environment(e) = &tab.content else {
             return;
         };
-        let keep = |old: Option<&Value>, text: &str| match old {
-            Some(v) if shown(v) == text => v.clone(),
-            _ => text.into(),
-        };
-        let row = |r: Row| {
-            let old = e.loaded.iter().find(|o| o.key == r.key);
-            let old_local = old.and_then(|o| o.local.as_ref());
-            let hidden = old_local.is_some_and(Value::is_null);
-            EnvironmentRow {
-                shared: keep(old.map(|o| &o.shared), &r.value),
-                local: (hidden || !r.description.is_empty())
-                    .then(|| keep(old_local, &r.description)),
-                secret: r.file,
-                enabled: r.enabled,
-                key: r.key,
-            }
-        };
-        let rows = e.table.read(cx).rows().into_iter().map(row).collect();
+        let rows = edited_rows(&e.loaded, e.table.read(cx).rows());
         let name = e.name.read(cx).value().to_string();
         self.send(Command::SaveEnvironment {
             id: e.id.clone(),
@@ -771,6 +871,10 @@ impl Harkara {
             .enumerate()
             .map(|(index, tab)| {
                 let (title, method, changed) = match &tab.content {
+                    Content::Parent(p, _) => {
+                        let title = format!("{} settings", p.read(cx).draft.name);
+                        (title, String::new(), false)
+                    }
                     Content::Runner(r) => {
                         (format!("Run {}", r.read(cx).name), String::new(), false)
                     }
@@ -902,6 +1006,7 @@ impl Harkara {
                 .child(div().id("environment-table").flex_1().min_h_0().overflow_y_scroll().child(e.table.clone()))
                 .into_any_element(),
             Some(Content::Runner(runner)) => runner.clone().into_any_element(),
+            Some(Content::Parent(tab, _)) => tab.clone().into_any_element(),
             None => div().into_any_element(),
         }
     }

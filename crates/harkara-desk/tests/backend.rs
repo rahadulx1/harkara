@@ -503,3 +503,113 @@ async fn other_formats_can_be_imported() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn collections_and_folders_can_be_edited() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::Import(json!({"info": {"name": "C", "schema": "v2.1.0"}, "x-own": 1,
+        "variable": [{"key": "a", "value": 1, "description": "kept"}, {"key": "gone", "value": "x"}],
+        "item": [{"name": "F", "description": "d", "item": [{"name": "R", "request": format!("http://{host}/{{{{a}}}}")}]}]}).to_string()));
+    let (collection, folder, request) = app
+        .wait(|e| {
+            if let Event::Collections(c) = e {
+                Some((
+                    c[0].id.clone(),
+                    c[0].rows[0].id.clone(),
+                    c[0].rows[1].id.clone(),
+                ))
+            } else {
+                None
+            }
+        })
+        .await;
+    app.backend.send(Command::OpenParent {
+        collection: collection.clone(),
+        folder: None,
+    });
+    let (item, mut rows) = app
+        .wait(|e| {
+            if let Event::ParentOpened {
+                item,
+                variables,
+                folder: None,
+                ..
+            } = e
+            {
+                Some((item.clone(), variables.clone()))
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(
+        (&item["name"], rows.len(), &rows[0].shared),
+        (&json!("C"), 2, &json!(1))
+    );
+    rows.pop();
+    rows[0].local = Some(json!("mine"));
+    let auth = |t: &str| json!({"type": "bearer", "bearer": [{"key": "token", "value": t}]});
+    let event = json!([{"listen": "prerequest", "script": {"exec": ["pm.request.headers.add({key: 'X-C', value: '1'})"]}}]);
+    app.backend.send(Command::SaveParent {
+        collection: collection.clone(),
+        folder: None,
+        item: json!({"name": "C", "event": event, "request": {"auth": auth("c")}}),
+        variables: rows,
+    });
+    let send = |tab| Command::Send {
+        tab,
+        item_id: Some(request.clone()),
+        item: json!({"name": "R", "request": format!("http://{host}/{{{{a}}}}")}),
+        environment: None,
+    };
+    app.backend.send(send(1));
+    app.wait(|e| matches!(e, Event::Sent { .. }).then_some(()))
+        .await;
+    app.backend.send(Command::SaveParent {
+        collection: collection.clone(),
+        folder: Some(folder),
+        item: json!({"name": "F", "request": {"auth": auth("f")}}),
+        variables: vec![],
+    });
+    app.backend.send(send(1));
+    app.wait(|e| matches!(e, Event::Sent { .. }).then_some(()))
+        .await;
+    let path = dir.path().join("out.json");
+    app.backend.send(Command::Export {
+        collection,
+        path: path.clone(),
+    });
+    app.wait(|e| matches!(e, Event::Notice { .. }).then_some(()))
+        .await;
+    let out: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    // The local value stays here, and what this app does not show is kept.
+    assert_eq!(
+        out["variable"],
+        json!([{"key": "a", "value": 1, "description": "kept"}])
+    );
+    assert_eq!(
+        (
+            &out["x-own"],
+            &out["item"][0]["description"],
+            out["item"][0]["item"].as_array().unwrap().len()
+        ),
+        (&json!(1), &json!("d"), 1)
+    );
+    let log = log.lock().unwrap();
+    let seen: Vec<_> = log
+        .iter()
+        .map(|r| {
+            (
+                r.path.as_str(),
+                r.header("authorization").unwrap(),
+                r.header("x-c").unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [("/mine", "Bearer c", "1"), ("/mine", "Bearer f", "1")]
+    );
+}

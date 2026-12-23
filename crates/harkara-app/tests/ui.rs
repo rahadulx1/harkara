@@ -535,3 +535,31 @@ fn the_active_tab_stays_in_view(cx: &mut TestAppContext) {
         assert!(last.bounds().right() <= w.find("new-tab").bounds().left() + gpui_kit::px(8.));
     });
 }
+
+#[gpui_kit::test]
+fn a_collection_has_its_own_auth_and_variables(cx: &mut TestAppContext) {
+    let (_rt, host, log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(collection(&host));
+    ui.wait_for("Collection Shop");
+    ui.mouse("Collection Shop", MouseButton::Right);
+    ui.click_label("Edit");
+    ui.wait_for("Shop settings");
+    ui.click("section-auth");
+    ui.click("auth-kind");
+    ui.click_label("Bearer token");
+    ui.fill("auth-token", "all");
+    ui.click_label("POST Create order");
+    ui.until("the tab opens", |w, _| {
+        w.find("url").value() == Some("{{base}}/orders")
+    });
+    ui.click("send");
+    ui.until("the request arrives", |_, _| {
+        !log.lock().unwrap().is_empty()
+    });
+    assert_eq!(
+        log.lock().unwrap()[0].header("authorization"),
+        Some("Bearer all")
+    );
+}
