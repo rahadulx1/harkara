@@ -53,7 +53,7 @@ From a review of the whole code, not fixed yet:
 - Cookies for a public suffix such as `co.uk` are accepted.
 - One Postman v1 collection makes the import of a whole data dump fail.
 - WSDL types that contain themselves produce very large samples.
-- JSON reports contain full URLs, and exported documentation contains typed `Authorization` and `Cookie` headers and API keys in addresses.
+- JSON reports contain full URLs, with any API keys in them.
 - Names in a collection can send control sequences to the terminal.
 - Renaming a variable drops its description and type.
 - Exporting an environment warns about secrets only after the file is written.
@@ -65,6 +65,7 @@ From a review of the whole code, not fixed yet:
 - Reports leave out request headers and bodies, because they often hold credentials.
 - Newman options that are missing: cookie jar files, `--export-collection`, `--verbose`, URLs as collection input.
 - `load` counts a missing response or a status of 400 or more as an error. Failed tests are counted separately.
+- `docs` hides values whose name looks like a credential, unless they are variables. It cannot recognize credentials in raw bodies or examples.
 - `mock` listens on 127.0.0.1 only.
 
 ## Import and code generation

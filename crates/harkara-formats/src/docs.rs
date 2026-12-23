@@ -34,10 +34,55 @@ struct Request {
     examples: Vec<(String, String)>,
 }
 
+/// Whether a value with this name is probably a credential.
+fn is_secret(name: &str) -> bool {
+    let name = name.to_lowercase().replace(['-', '_', ' '], "");
+    let parts = [
+        "authorization",
+        "cookie",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "apikey",
+        "accesskey",
+        "signature",
+        "credential",
+        "sessionid",
+    ];
+    name == "key" || name == "auth" || parts.iter().any(|p| name.contains(p))
+}
+
+/// Replaces credentials that were typed as headers or parameters. Variables only show their name.
+fn hide_secrets(list: &mut Value) {
+    for p in list.as_array_mut().into_iter().flatten() {
+        let is_variable = p["value"].as_str().is_some_and(|v| v.contains("{{"));
+        if is_secret(&text(&p["key"])) && !is_variable && p["value"] != "" {
+            p["value"] = "(hidden)".into();
+        }
+    }
+}
+
 fn request(item: &Value) -> Request {
     let r = &item["request"];
     // A request may be written as just its URL.
     let url = if r.is_string() { r } else { &r["url"] };
+    let mut url = match url {
+        Value::String(_) => Url::from_value(url).to_value(),
+        url => url.clone(),
+    };
+    if let Some(parts) = url.as_object_mut() {
+        parts.remove("auth");
+        parts.remove("raw");
+    }
+    hide_secrets(&mut url["query"]);
+    let mut headers = r["header"].clone();
+    hide_secrets(&mut headers);
+    let mut form = match r["body"]["mode"].as_str() {
+        Some(mode @ ("formdata" | "urlencoded")) => r["body"][mode].clone(),
+        _ => Value::Null,
+    };
+    hide_secrets(&mut form);
     let table = |title, list: &Value| {
         let rows = list
             .as_array()
@@ -62,15 +107,8 @@ fn request(item: &Value) -> Request {
     let mut tables = vec![
         table("Path variables", &url["variable"]),
         table("Query parameters", &url["query"]),
-        table("Headers", &r["header"]),
-        table(
-            "Form fields",
-            if matches!(mode, "formdata" | "urlencoded") {
-                &body[mode]
-            } else {
-                &Value::Null
-            },
-        ),
+        table("Headers", &headers),
+        table("Form fields", &form),
     ];
     tables.retain(|t| !t.rows.is_empty());
     let content = match mode {

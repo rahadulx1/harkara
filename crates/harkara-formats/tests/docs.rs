@@ -37,3 +37,25 @@ fn html_is_complete_and_safe() {
     assert!(t.contains("&lt;script&gt;alert(1)") && !t.contains("<script"));
     assert!(t.contains("href=\"#r1\"") && t.contains("id=\"r1\"") && !t.contains("s3cret"));
 }
+
+#[test]
+fn typed_credentials_are_left_out() {
+    let header = |k: &str, v: &str| json!({"key": k, "value": v});
+    let headers = json!([
+        header("Authorization", "Bearer s3cret"),
+        header("cookie", "sid=s3cret"),
+        header("X-Api-Key", "s3cret"),
+        header("X-Token", "{{token}}"),
+        header("Accept", "text/plain")
+    ]);
+    let c = Collection::from_value(json!({"info": {"name": "C"}, "item": [
+        {"name": "a", "request": {"method": "POST", "url": "http://bob:s3cret@h/x?api_key=s3cret&page=2", "header": headers,
+            "body": {"mode": "urlencoded", "urlencoded": [header("client_secret", "s3cret"), header("password", "s3cret"), header("keyword", "tea")]}}},
+        {"name": "b", "request": "http://h/?access_token=s3cret"}]})).unwrap();
+    for text in [markdown(&c), html(&c)] {
+        assert!(!text.contains("s3cret"), "{text}");
+        for part in ["{{token}}", "text/plain", "page=2", "tea", "Authorization"] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+    }
+}
