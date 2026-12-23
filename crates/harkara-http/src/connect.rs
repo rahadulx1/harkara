@@ -28,6 +28,7 @@ const ADDRESS_STAGGER: Duration = Duration::from_millis(250);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
     origin: String,
+    socket: Option<String>,
     tls: Option<TlsKey>,
     proxy: Option<(String, Option<(String, String)>)>,
     private: Option<String>,
@@ -102,7 +103,13 @@ impl Pool {
             None if secure => 443,
             None => 80,
         };
+        if let (Some(socket), Some(allowed)) = (&url.socket, &s.unix_sockets) {
+            if !allowed.contains(socket) {
+                return Err(Error::Socket(socket.clone()));
+            }
+        }
         let proxy = s.proxy.as_ref().filter(|p| !bypassed(p, &url.host));
+        let proxy = proxy.filter(|_| url.socket.is_none());
         let client = s.client_certs.iter().filter(|_| secure);
         let client = client.into_iter().find(|c| c.matches(&url.host, port));
         let client = client.map(|c| c.identity.clone()).transpose();
@@ -115,6 +122,7 @@ impl Pool {
         });
         let key = Key {
             origin: format!("{}://{}:{port}", url.scheme, url.host),
+            socket: url.socket.clone(),
             tls,
             proxy: proxy.map(|p| (p.address.clone(), p.credentials.clone())),
             version: s.version,
@@ -222,24 +230,31 @@ impl Pool {
             }
             None => (url.host.as_str(), port),
         };
-        let start = Instant::now();
-        let addresses: Vec<_> = tokio::net::lookup_host((host, dial_port))
-            .await
-            .map_err(|source| Error::Dns {
-                host: host.into(),
-                source,
-            })?
-            .collect();
-        timing.dns = Some(start.elapsed());
-        let start = Instant::now();
-        let tcp = dial(&addresses).await.map_err(|source| Error::Connect {
-            address: format!("{host}:{dial_port}"),
-            source,
-        })?;
-        timing.connect = Some(start.elapsed());
-        tcp.set_nodelay(true)?;
-        let remote = tcp.peer_addr().ok();
-        let mut stream: Stream = Box::new(tcp);
+        let failed = |address: String| move |source| Error::Connect { address, source };
+        let mut remote = None;
+        let mut stream: Stream = if let Some(socket) = &url.socket {
+            let start = Instant::now();
+            let stream = dial_socket(socket).await.map_err(failed(socket.clone()))?;
+            timing.connect = Some(start.elapsed());
+            stream
+        } else {
+            let start = Instant::now();
+            let addresses: Vec<_> = tokio::net::lookup_host((host, dial_port))
+                .await
+                .map_err(|source| Error::Dns {
+                    host: host.into(),
+                    source,
+                })?
+                .collect();
+            timing.dns = Some(start.elapsed());
+            let start = Instant::now();
+            let connected = dial(&addresses).await;
+            let tcp = connected.map_err(failed(format!("{host}:{dial_port}")))?;
+            timing.connect = Some(start.elapsed());
+            tcp.set_nodelay(true)?;
+            remote = tcp.peer_addr().ok();
+            Box::new(tcp)
+        };
         let mut forward_proxy = proxy.cloned();
         let mut tls_version = None;
         let mut use_h2 = false;
@@ -292,6 +307,16 @@ fn proxy_authorization(p: &Proxy) -> Option<String> {
         "Basic {}",
         BASE64_STANDARD.encode(format!("{user}:{password}"))
     ))
+}
+
+#[cfg(unix)]
+async fn dial_socket(path: &str) -> io::Result<Stream> {
+    Ok(Box::new(tokio::net::UnixStream::connect(path).await?))
+}
+
+#[cfg(not(unix))]
+async fn dial_socket(_: &str) -> io::Result<Stream> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// Tries every address, starting the next one early when the first is slow.

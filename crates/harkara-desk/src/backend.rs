@@ -807,7 +807,9 @@ impl Worker {
             } => {
                 let variables = self.connection_variables(environment.as_deref())?;
                 let setup = setup.resolved(&variables);
-                let settings = self.request_settings()?.connection();
+                let mut settings = self.request_settings()?.connection();
+                // The user typed this address.
+                settings.unix_sockets = None;
                 let (client, events) = (self.client.clone(), self.events.clone());
                 self.runtime.spawn(async move {
                     let result = setup.schema(&client, &settings).await;
@@ -1212,7 +1214,7 @@ impl Worker {
         session.token_owner = owner.into();
         let wanted = |i: &Item| {
             let (request, _) = harkara_engine::resolve(&i.request, None, &session.variables);
-            harkara_engine::body_files(&request)
+            harkara_engine::local_files(&request)
         };
         let mut wanted: Vec<_> = requests.iter().flat_map(wanted).collect();
         wanted.sort();
@@ -1225,7 +1227,7 @@ impl Worker {
         if missing.is_empty() {
             return Ok(());
         }
-        let text = format!("it needs your approval to read {}", missing.join(", "));
+        let text = format!("it needs your approval to use {}", missing.join(", "));
         self.emit(Event::AskFiles {
             owner: owner.into(),
             files: missing,
@@ -1438,7 +1440,9 @@ impl Worker {
     ) -> Result<(), Failure> {
         let variables = self.connection_variables(environment)?;
         let setup = setup.resolved(&variables);
-        let settings = self.request_settings()?.connection();
+        let mut settings = self.request_settings()?.connection();
+        // The user typed this address.
+        settings.unix_sockets = None;
         let (client, events) = (self.client.clone(), self.events.clone());
         let (cancel, mut cancelled) = oneshot::channel::<()>();
         let (sender, mut commands) = tokio::sync::mpsc::unbounded_channel();
@@ -1829,6 +1833,8 @@ fn engine_settings(app: &Value) -> harkara_engine::Settings {
     let mut settings = harkara_engine::Settings {
         verify_tls: app["verifyTls"] != false,
         follow_redirects: app["followRedirects"] != false,
+        // Sending a request adds what the user approved.
+        approved_files: Some(vec![]),
         ..Default::default()
     };
     let timeout = app["timeoutMs"].as_u64().filter(|ms| *ms > 0);

@@ -41,6 +41,8 @@ pub struct WireUrl {
     pub port: Option<String>,
     pub path_and_query: String,
     pub href: String,
+    /// The Unix socket of `http://unix:SOCKET:PATH`.
+    pub socket: Option<String>,
 }
 
 const RESERVED_IN_VARIABLE: &[char] = &['.', ':', '/', '?', '#', '@', '&', ']'];
@@ -412,12 +414,27 @@ impl Url {
             path_and_query.push('?');
             path_and_query.push_str(&enc(&q, Set::Query));
         }
+        let (mut socket, mut place) = (None, authority.clone());
+        if host == "unix" && self.port.as_deref() == Some("") {
+            let path_end = path_and_query.find('?').unwrap_or(path_and_query.len());
+            let end = path_and_query[..path_end].find(':').unwrap_or(path_end);
+            let name = &path_and_query[..end];
+            let decoded = percent_encoding::percent_decode_str(name).decode_utf8_lossy();
+            socket = Some(decoded.into_owned());
+            place = format!("unix:{name}:");
+            path_and_query = path_and_query[end..].trim_start_matches(':').to_owned();
+            if !path_and_query.starts_with('/') {
+                path_and_query.insert(0, '/');
+            }
+            // As curl does. Some servers refuse a path here.
+            authority = "localhost".into();
+        }
         let mut href = format!("{scheme}://");
         if let Some(u) = &user_info {
             href.push_str(u);
             href.push('@');
         }
-        href.push_str(&authority);
+        href.push_str(&place);
         href.push_str(&path_and_query);
         if let Some(h) = &self.hash {
             href.push('#');
@@ -432,9 +449,10 @@ impl Url {
             user_info,
             host,
             authority,
-            port: self.port.clone(),
+            port: self.port.clone().filter(|_| socket.is_none()),
             path_and_query,
             href,
+            socket,
         }
     }
 }

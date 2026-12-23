@@ -19,7 +19,8 @@ pub struct Settings {
     pub client_certs: Vec<http::ClientCert>,
     /// Base for relative file paths in request bodies.
     pub working_dir: PathBuf,
-    /// When set, bodies may only read these files, named as in the resolved request.
+    /// When set, bodies may only read these files, named as in the resolved request, and
+    /// requests may only use Unix sockets on this list.
     pub approved_files: Option<Vec<String>>,
     /// Allow bodies to read files outside `working_dir`.
     pub allow_outside_files: bool,
@@ -36,6 +37,7 @@ impl Settings {
             client_certs: self.client_certs.clone(),
             proxy: self.proxy.clone(),
             timeout: self.request_timeout,
+            unix_sockets: self.approved_files.clone(),
             ..Default::default()
         }
     }
@@ -116,9 +118,9 @@ fn percent_decode(text: &str) -> Vec<u8> {
     out
 }
 
-/// The files that a resolved request would read.
-pub fn body_files(request: &Request) -> Vec<String> {
-    match request.body.as_ref().map(|b| &b.mode) {
+/// The files that a resolved request would read, and the Unix socket it would use.
+pub fn local_files(request: &Request) -> Vec<String> {
+    let files = match request.body.as_ref().map(|b| &b.mode) {
         Some(BodyMode::File {
             src: Some(src),
             content: None,
@@ -128,10 +130,9 @@ pub fn body_files(request: &Request) -> Vec<String> {
             files.flat_map(|p| p.src.clone()).collect()
         }
         _ => vec![],
-    }
-    .into_iter()
-    .filter(|f| !f.is_empty())
-    .collect()
+    };
+    let all = files.into_iter().chain(request.url.to_wire(false).socket);
+    all.filter(|f| !f.is_empty()).collect()
 }
 
 /// Signs a resolved request and adds the automatic headers.
@@ -298,6 +299,7 @@ pub fn build(
         timeout: s.request_timeout,
         private_connection: None,
         on_event: s.on_event.clone(),
+        unix_sockets: s.approved_files.clone(),
     };
     let headers = headers.into_iter().map(|h| (h.key, h.value)).collect();
     Ok((

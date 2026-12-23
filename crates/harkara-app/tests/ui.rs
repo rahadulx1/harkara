@@ -623,7 +623,7 @@ fn an_imported_request_asks_before_it_sends_a_file(cx: &mut TestAppContext) {
         w.find("url").value().is_some_and(|u| u.ends_with("/up"))
     });
     ui.click("send");
-    ui.wait_for(&format!("Allow this collection to read and send {file}?"));
+    ui.wait_for(&format!("Allow this collection to use and send {file}?"));
     assert!(log.lock().unwrap().is_empty());
     ui.click_label("Allow");
     ui.click("send");

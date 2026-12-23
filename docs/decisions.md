@@ -39,6 +39,11 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - OAuth tokens are never written into a collection. The login page must be http or https and the answer comes to 127.0.0.1.
 - Values that scripts set stay on this computer and are not exported.
 
+## Unix sockets
+
+- `http://unix:SOCKET:PATH` works in every request, as in Newman, and sends `Host: localhost` like curl. Newman sends the socket path there, which some servers refuse. Windows has no support for it.
+- A socket such as Docker's can control the whole computer. In the window, each collection therefore needs the user's approval for each socket, as for files. Scripts and logins only reach approved ones. No server can redirect a request to another socket.
+
 ## Connection tabs
 
 - WebSocket, Socket.IO, MQTT and gRPC open in tabs of their own. They are kept with the open tabs, not in collections, because the v2.1 format has no place for them. An MQTT password typed there is stored as plain text in the local database.
@@ -105,7 +110,7 @@ times have not been measured.
 ## Not built yet
 
 - Phase 6: capture proxy. Mock server, load tests and documentation have no window.
-- Phase 7: WebSocket, Socket.IO, SSE, gRPC, MQTT, Unix sockets, HTTP/3, GraphQL explorer.
+- Phase 7: WebSocket, Socket.IO, HTTP/3, GraphQL explorer.
 - Phase 8: v3 YAML, git workspaces, `pm.require`.
 - Release: installers, signing, updates, crash reports, benchmarks in CI.
 - Window: drag and drop, multiple selection, cookie manager, side-by-side layout.

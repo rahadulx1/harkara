@@ -707,3 +707,78 @@ async fn server_events_are_reported_while_the_response_is_open() {
     assert!(r.unwrap().body.ends_with(b"unfinished"));
     assert!(events.try_recv().is_err());
 }
+
+/// Answers with the request it got, or redirects `/away` to another socket.
+#[cfg(unix)]
+fn unix_server(path: &std::path::Path) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::UnixListener::bind(path).unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buffer = [0; 4096];
+            let n = stream.read(&mut buffer).await.unwrap_or(0);
+            let text = String::from_utf8_lossy(&buffer[..n]).into_owned();
+            let head = match text.split(' ').nth(1) {
+                Some("/near") => "302 Found\r\nLocation: /here",
+                _ => "200 OK",
+            };
+            let answer = format!(
+                "HTTP/1.1 {head}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{text}",
+                text.len()
+            );
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unix_sockets_are_reached_only_when_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a b.sock");
+    unix_server(&path);
+    let path = path.display().to_string();
+    let url = |p: &str| format!("http://unix:{path}:{p}");
+    let body = |r: harkara_http::Response| String::from_utf8(r.body.to_vec()).unwrap();
+
+    let got = body(send(get(&url("/v1/info?a=1"))).await.unwrap());
+    assert!(got.starts_with("GET /v1/info?a=1 HTTP/1.1\r\n"), "{got}");
+    assert!(got.contains("\r\nHost: localhost\r\n"), "{got}");
+    // A redirect stays on the same socket.
+    let got = body(send(get(&url("/near"))).await.unwrap());
+    assert!(got.starts_with("GET /here "), "{got}");
+
+    let only = |list: &[&str]| Settings {
+        unix_sockets: Some(list.iter().map(|s| s.to_string()).collect()),
+        ..Default::default()
+    };
+    let client = Client::new();
+    assert!(client
+        .send(get(&url("/x")), &only(&[&path]), None)
+        .await
+        .is_ok());
+    let refused = client.send(get(&url("/x")), &only(&["/other"]), None).await;
+    assert!(matches!(refused, Err(Error::Socket(s)) if s == path));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_cannot_redirect_to_a_unix_socket() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.sock");
+    unix_server(&path);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let location = format!("http://unix:{}:/x", path.display());
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = stream.read(&mut [0; 4096]).await;
+        let answer =
+            format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n");
+        let _ = stream.write_all(answer.as_bytes()).await;
+        let _ = stream.read(&mut [0; 1]).await;
+    });
+    let refused = send(get(&format!("http://{address}/"))).await;
+    assert!(matches!(refused, Err(Error::Socket(_))), "{refused:?}");
+}

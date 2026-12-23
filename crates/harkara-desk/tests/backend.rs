@@ -1134,3 +1134,41 @@ async fn cookies_are_listed_set_and_removed() {
     app.backend.send(Command::ListCookies);
     assert_eq!(app.wait(list).await, ["b.test/p y=2"]);
 }
+
+#[tokio::test]
+async fn unix_sockets_need_approval_like_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::Send {
+        tab: 1,
+        item_id: None,
+        item: json!({"request": "http://unix:/run/docker.sock:/info"}),
+        environment: None,
+    });
+    let files = app
+        .wait(|e| match e {
+            Event::AskFiles { files, .. } => Some(files.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(files, ["/run/docker.sock"]);
+    // A script cannot reach one that the request itself does not show.
+    let code =
+        "pm.sendRequest('http://unix:/run/docker.sock:/info', (e) => console.log(e.message))";
+    app.backend.send(Command::Send {
+        tab: 2,
+        item_id: None,
+        item: json!({"event": [{"listen": "prerequest", "script": {"exec": [code]}}], "request": "http://127.0.0.1:1/"}),
+        environment: None,
+    });
+    let text = app
+        .wait(|e| match e {
+            Event::Log { tab: 2, text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(
+        text.contains("/run/docker.sock needs your approval"),
+        "{text}"
+    );
+}

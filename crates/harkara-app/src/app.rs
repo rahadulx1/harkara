@@ -298,7 +298,7 @@ impl Harkara {
             }
             Event::AskFiles { owner, files } => {
                 let question = format!(
-                    "Allow this collection to read and send {}?",
+                    "Allow this collection to use and send {}?",
                     files.join(", ")
                 );
                 let question = match owner.is_empty() {

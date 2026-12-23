@@ -188,6 +188,8 @@ pub struct Settings {
     /// Keeps connections apart from all others. For logins that belong to a connection, as in NTLM.
     pub private_connection: Option<String>,
     pub on_event: Option<EventSink>,
+    /// When set, only these Unix sockets may be used.
+    pub unix_sockets: Option<Vec<String>>,
 }
 
 impl Default for Settings {
@@ -208,6 +210,7 @@ impl Default for Settings {
             timeout: None,
             private_connection: None,
             on_event: None,
+            unix_sockets: None,
         }
     }
 }
@@ -285,6 +288,8 @@ pub enum Error {
         address: String,
         source: std::io::Error,
     },
+    #[error("the Unix socket {0} needs your approval")]
+    Socket(String),
     #[error("the proxy refused the connection: {0}")]
     Proxy(String),
     #[error("TLS handshake with {host} failed: {source}")]
@@ -378,7 +383,15 @@ impl Client {
             if exchanges.len() > s.max_redirects {
                 return Err(Error::TooManyRedirects(s.max_redirects));
             }
+            let socket = request.url.socket.clone();
             redirect(&mut request, &location, status, s);
+            if let Some(other) = request
+                .url
+                .socket
+                .take_if(|new| Some(&*new) != socket.as_ref())
+            {
+                return Err(Error::Socket(other));
+            }
         }
     }
 
