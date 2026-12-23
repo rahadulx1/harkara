@@ -20,9 +20,6 @@ thiserror = "2"
 debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
-# QuickJS and the hashes are unusably slow without optimization.
-[profile.dev.package.rquickjs-sys]
-opt-level = 3
 [profile.release]
 lto = "thin"
 strip = true

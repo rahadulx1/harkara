@@ -5,7 +5,7 @@ mod prepare;
 mod runner;
 mod scripts;
 
-pub use build::{build, BuildError, Settings};
+pub use build::{build, resolve, BuildError, Settings};
 pub use harkara_script::Assertion;
 pub use prepare::{items, Item, SelectError};
 pub use runner::{run, send_item, Execution, RunEvent, RunOptions, RunSummary, ScriptError};

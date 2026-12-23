@@ -1,0 +1,674 @@
+{
+  "info": {
+    "name": "Auth",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "tok",
+      "value": "tok"
+    }
+  ],
+  "item": [
+    {
+      "name": "Bearer",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base}}/get",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{tok}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "OAuth 2 header",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base}}/get",
+        "auth": {
+          "type": "oauth2",
+          "oauth2": [
+            {
+              "key": "accessToken",
+              "value": "at",
+              "type": "string"
+            },
+            {
+              "key": "addTokenTo",
+              "value": "header",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "OAuth 2 query",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base}}/get?x=1",
+        "auth": {
+          "type": "oauth2",
+          "oauth2": [
+            {
+              "key": "accessToken",
+              "value": "a/t",
+              "type": "string"
+            },
+            {
+              "key": "addTokenTo",
+              "value": "queryParams",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "JWT",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base}}/get",
+        "auth": {
+          "type": "jwt",
+          "jwt": [
+            {
+              "key": "algorithm",
+              "value": "HS256",
+              "type": "string"
+            },
+            {
+              "key": "secret",
+              "value": "{{tok}}",
+              "type": "string"
+            },
+            {
+              "key": "payload",
+              "value": "{\"sub\":\"{{tok}}\"}",
+              "type": "string"
+            },
+            {
+              "key": "header",
+              "value": "{}",
+              "type": "string"
+            },
+            {
+              "key": "addTokenTo",
+              "value": "header",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Hawk",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base}}/get?a=b c",
+        "auth": {
+          "type": "hawk",
+          "hawk": [
+            {
+              "key": "authId",
+              "value": "i",
+              "type": "string"
+            },
+            {
+              "key": "authKey",
+              "value": "k",
+              "type": "string"
+            },
+            {
+              "key": "algorithm",
+              "value": "sha256",
+              "type": "string"
+            },
+            {
+              "key": "timestamp",
+              "value": "1700000000",
+              "type": "string"
+            },
+            {
+              "key": "nonce",
+              "value": "n",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Hawk payload",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base}}/post",
+        "auth": {
+          "type": "hawk",
+          "hawk": [
+            {
+              "key": "authId",
+              "value": "i",
+              "type": "string"
+            },
+            {
+              "key": "authKey",
+              "value": "k",
+              "type": "string"
+            },
+            {
+              "key": "algorithm",
+              "value": "sha256",
+              "type": "string"
+            },
+            {
+              "key": "timestamp",
+              "value": "1700000000",
+              "type": "string"
+            },
+            {
+              "key": "nonce",
+              "value": "n",
+              "type": "string"
+            },
+            {
+              "key": "includePayloadHash",
+              "value": true,
+              "type": "boolean"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"a\":1}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "OAuth 1 header",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base}}/get?b=2&a=x y",
+        "auth": {
+          "type": "oauth1",
+          "oauth1": [
+            {
+              "key": "consumerKey",
+              "value": "ck",
+              "type": "string"
+            },
+            {
+              "key": "consumerSecret",
+              "value": "cs",
+              "type": "string"
+            },
+            {
+              "key": "token",
+              "value": "t",
+              "type": "string"
+            },
+            {
+              "key": "tokenSecret",
+              "value": "ts",
+              "type": "string"
+            },
+            {
+              "key": "signatureMethod",
+              "value": "HMAC-SHA1",
+              "type": "string"
+            },
+            {
+              "key": "timestamp",
+              "value": "1700000000",
+              "type": "string"
+            },
+            {
+              "key": "nonce",
+              "value": "n",
+              "type": "string"
+            },
+            {
+              "key": "version",
+              "value": "1.0",
+              "type": "string"
+            },
+            {
+              "key": "addParamsToHeader",
+              "value": true,
+              "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "OAuth 1 query",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base}}/get?b=2&a=x y",
+        "auth": {
+          "type": "oauth1",
+          "oauth1": [
+            {
+              "key": "consumerKey",
+              "value": "ck",
+              "type": "string"
+            },
+            {
+              "key": "consumerSecret",
+              "value": "cs",
+              "type": "string"
+            },
+            {
+              "key": "token",
+              "value": "t",
+              "type": "string"
+            },
+            {
+              "key": "tokenSecret",
+              "value": "ts",
+              "type": "string"
+            },
+            {
+              "key": "signatureMethod",
+              "value": "HMAC-SHA1",
+              "type": "string"
+            },
+            {
+              "key": "timestamp",
+              "value": "1700000000",
+              "type": "string"
+            },
+            {
+              "key": "nonce",
+              "value": "n",
+              "type": "string"
+            },
+            {
+              "key": "version",
+              "value": "1.0",
+              "type": "string"
+            },
+            {
+              "key": "addParamsToHeader",
+              "value": false,
+              "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "OAuth 1 form",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base}}/post",
+        "auth": {
+          "type": "oauth1",
+          "oauth1": [
+            {
+              "key": "consumerKey",
+              "value": "ck",
+              "type": "string"
+            },
+            {
+              "key": "consumerSecret",
+              "value": "cs",
+              "type": "string"
+            },
+            {
+              "key": "token",
+              "value": "t",
+              "type": "string"
+            },
+            {
+              "key": "tokenSecret",
+              "value": "ts",
+              "type": "string"
+            },
+            {
+              "key": "signatureMethod",
+              "value": "HMAC-SHA1",
+              "type": "string"
+            },
+            {
+              "key": "timestamp",
+              "value": "1700000000",
+              "type": "string"
+            },
+            {
+              "key": "nonce",
+              "value": "n",
+              "type": "string"
+            },
+            {
+              "key": "version",
+              "value": "1.0",
+              "type": "string"
+            },
+            {
+              "key": "addParamsToHeader",
+              "value": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "a",
+              "value": "1 2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "OAuth 1 body hash",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base}}/post",
+        "auth": {
+          "type": "oauth1",
+          "oauth1": [
+            {
+              "key": "consumerKey",
+              "value": "ck",
+              "type": "string"
+            },
+            {
+              "key": "consumerSecret",
+              "value": "cs",
+              "type": "string"
+            },
+            {
+              "key": "token",
+              "value": "t",
+              "type": "string"
+            },
+            {
+              "key": "tokenSecret",
+              "value": "ts",
+              "type": "string"
+            },
+            {
+              "key": "signatureMethod",
+              "value": "HMAC-SHA1",
+              "type": "string"
+            },
+            {
+              "key": "timestamp",
+              "value": "1700000000",
+              "type": "string"
+            },
+            {
+              "key": "nonce",
+              "value": "n",
+              "type": "string"
+            },
+            {
+              "key": "version",
+              "value": "1.0",
+              "type": "string"
+            },
+            {
+              "key": "addParamsToHeader",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "key": "includeBodyHash",
+              "value": true,
+              "type": "boolean"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"a\":1}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "EdgeGrid",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base}}/post",
+        "auth": {
+          "type": "edgegrid",
+          "edgegrid": [
+            {
+              "key": "accessToken",
+              "value": "a",
+              "type": "string"
+            },
+            {
+              "key": "clientToken",
+              "value": "c",
+              "type": "string"
+            },
+            {
+              "key": "clientSecret",
+              "value": "s",
+              "type": "string"
+            },
+            {
+              "key": "nonce",
+              "value": "n",
+              "type": "string"
+            },
+            {
+              "key": "timestamp",
+              "value": "20240102T03:04:05+0000",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"a\":1}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Digest preset",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base}}/post",
+        "auth": {
+          "type": "digest",
+          "digest": [
+            {
+              "key": "username",
+              "value": "u",
+              "type": "string"
+            },
+            {
+              "key": "password",
+              "value": "p",
+              "type": "string"
+            },
+            {
+              "key": "realm",
+              "value": "r",
+              "type": "string"
+            },
+            {
+              "key": "nonce",
+              "value": "n",
+              "type": "string"
+            },
+            {
+              "key": "qop",
+              "value": "auth-int",
+              "type": "string"
+            },
+            {
+              "key": "clientNonce",
+              "value": "c",
+              "type": "string"
+            },
+            {
+              "key": "nonceCount",
+              "value": "00000001",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "a",
+              "value": "1 2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Digest without challenge",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base}}/get",
+        "auth": {
+          "type": "digest",
+          "digest": [
+            {
+              "key": "username",
+              "value": "u",
+              "type": "string"
+            },
+            {
+              "key": "password",
+              "value": "p",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Inherits nothing",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base}}/get",
+        "auth": {
+          "type": "noauth",
+          "noauth": []
+        }
+      }
+    },
+    {
+      "name": "Bearer with body and headers",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Own",
+            "value": "1"
+          }
+        ],
+        "url": "{{base}}/post",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "t",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "<a/>",
+          "options": {
+            "raw": {
+              "language": "xml"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "API key with form",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Own",
+            "value": "1"
+          }
+        ],
+        "url": "{{base}}/post",
+        "auth": {
+          "type": "apikey",
+          "apikey": [
+            {
+              "key": "key",
+              "value": "X-Key",
+              "type": "string"
+            },
+            {
+              "key": "value",
+              "value": "v",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "a",
+              "value": "1"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

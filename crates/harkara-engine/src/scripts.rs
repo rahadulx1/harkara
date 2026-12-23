@@ -2,9 +2,9 @@ use crate::{build::build, runner::RunEvent, runner::ScriptError, Item, Session, 
 use base64::{prelude::BASE64_STANDARD, Engine};
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use harkara_http::{Client, CookieJar, Response};
-use harkara_model::{Auth, Script};
+use harkara_model::{Auth, Request, Script};
 use harkara_script::{Assertion, Event};
-use harkara_vars::{Scope, ScopeKind, Variables};
+use harkara_vars::{Scope, ScopeKind};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -219,13 +219,13 @@ async fn script_request(
     if let Some(parts) = request["body"]["formdata"].as_array_mut() {
         parts.retain(|p| p["type"] != "file");
     }
+    // Postman does not resolve variables here either.
     let auth = Auth::from_value(&request["auth"]);
     let behavior = json!({"disableBodyPruning": true});
     let (request, http) = build(
-        &request,
+        Request::from_value(&request),
         auth.as_ref(),
         &behavior,
-        &Variables::default(),
         &settings,
     )
     .map_err(|e| e.to_string())?;

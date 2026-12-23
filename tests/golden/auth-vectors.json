@@ -1,0 +1,3391 @@
+{
+ "now": 1704164645,
+ "requests": {
+  "get": {
+   "method": "GET",
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  "post": {
+   "method": "POST",
+   "url": "https://api.example.com/v1//items/../z?q=%2F",
+   "header": [
+    {
+     "key": "Content-Type",
+     "value": "application/json; charset=utf-8"
+    },
+    {
+     "key": "X-B",
+     "value": " two   words "
+    }
+   ],
+   "body": {
+    "mode": "raw",
+    "raw": "{\"a\":\"é\"}"
+   }
+  },
+  "form": {
+   "method": "POST",
+   "url": "http://example.com/form",
+   "body": {
+    "mode": "urlencoded",
+    "urlencoded": [
+     {
+      "key": "b",
+      "value": "x y&z"
+     },
+     {
+      "key": "a",
+      "value": "it's"
+     },
+     {
+      "key": "off",
+      "value": "1",
+      "disabled": true
+     }
+    ]
+   }
+  },
+  "root": {
+   "method": "GET",
+   "url": "https://example.com"
+  }
+ },
+ "cases": [
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/a%20b/c?x=1&y=a%20b&x=0&e=\", algorithm=\"MD5\", response=\"e9c3f51c0cbe15e13fd15568b6a5c44e\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/v1//items/../z?q=%2F\", algorithm=\"MD5\", response=\"84adc0686d55aa7def86d7f50cd28e43\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/form\", algorithm=\"MD5\", response=\"d3e445e80ab0e785b339eaa5c7939d9b\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/\", algorithm=\"MD5\", response=\"2e5dd34979ed1c839b0a141126fb74c4\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "qop": "auth"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/a%20b/c?x=1&y=a%20b&x=0&e=\", algorithm=\"MD5\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"734267c8a55349a6ebe521e4817623a6\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "qop": "auth"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/v1//items/../z?q=%2F\", algorithm=\"MD5\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"f04bb3a44c3fadba6a21d8b72945503d\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "qop": "auth"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/form\", algorithm=\"MD5\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"4ae7650dc770480366c9849299eb4ec5\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "qop": "auth"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/\", algorithm=\"MD5\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"fd7a60b7a1f3a7422cd4484a20390f2a\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "qop": "auth-int",
+    "opaque": "op"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/a%20b/c?x=1&y=a%20b&x=0&e=\", algorithm=\"MD5\", qop=auth-int, nc=00000001, cnonce=\"c0\", response=\"d9b4969784312d0558a70f50746c85a3\", opaque=\"op\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "qop": "auth-int",
+    "opaque": "op"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/v1//items/../z?q=%2F\", algorithm=\"MD5\", qop=auth-int, nc=00000001, cnonce=\"c0\", response=\"f773c657365f789106badbe88be34b21\", opaque=\"op\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "qop": "auth-int",
+    "opaque": "op"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/form\", algorithm=\"MD5\", qop=auth-int, nc=00000001, cnonce=\"c0\", response=\"e71189c599b469dd9c61517402b57b16\", opaque=\"op\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "qop": "auth-int",
+    "opaque": "op"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/\", algorithm=\"MD5\", qop=auth-int, nc=00000001, cnonce=\"c0\", response=\"f0786f103091d6e349bea21fe30ce2cf\", opaque=\"op\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "MD5-sess"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/a%20b/c?x=1&y=a%20b&x=0&e=\", algorithm=\"MD5-sess\", nc=00000001, cnonce=\"c0\", response=\"6aa1ed4666bc03e66e948ffa427e8cec\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "MD5-sess"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/v1//items/../z?q=%2F\", algorithm=\"MD5-sess\", nc=00000001, cnonce=\"c0\", response=\"6870f947342aab6420db13210ee90406\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "MD5-sess"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/form\", algorithm=\"MD5-sess\", nc=00000001, cnonce=\"c0\", response=\"2cce5c77d71b0328fbc01659432e7c5d\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "MD5-sess"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/\", algorithm=\"MD5-sess\", nc=00000001, cnonce=\"c0\", response=\"0077910c1540a65f663a269e879d01a7\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-256",
+    "qop": "auth"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/a%20b/c?x=1&y=a%20b&x=0&e=\", algorithm=\"SHA-256\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"2572ee60b984a843b7a0877feacb72c8720547b7bbb7a84b11244c2ca80df615\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-256",
+    "qop": "auth"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/v1//items/../z?q=%2F\", algorithm=\"SHA-256\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"9f40ddad4cfa76d8e2143552c25049a9fc61c32f55f1b8fb7765edcd927468ba\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-256",
+    "qop": "auth"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/form\", algorithm=\"SHA-256\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"05459d57c8c73efc9052dbff66a740a659ce082353f8a4b96fb0ccf2662da0ec\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-256",
+    "qop": "auth"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/\", algorithm=\"SHA-256\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"5e9dd687099e324b972fd4e555be6e635569d26204c4a1df867e6eb05b41daed\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-256-sess",
+    "qop": "auth"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/a%20b/c?x=1&y=a%20b&x=0&e=\", algorithm=\"SHA-256-sess\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"5418583d2ce93d7dbd84f83b4da422b1102cd7c3f034fb143e155578948acb6b\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-256-sess",
+    "qop": "auth"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/v1//items/../z?q=%2F\", algorithm=\"SHA-256-sess\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"1dd7768b9881af7f2de0be0d2b7fd02a20ebdc80a92b7e2d8051e3d829ac844b\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-256-sess",
+    "qop": "auth"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/form\", algorithm=\"SHA-256-sess\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"666d90997706a6ab0127847c9d09f10cdbb1b0199c9e647b4e24f40c77eba8c0\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-256-sess",
+    "qop": "auth"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/\", algorithm=\"SHA-256-sess\", qop=auth, nc=00000001, cnonce=\"c0\", response=\"c172680ed4e86d8e71059af65e3d416c46dafca0dc4a00f25b85f58456a3e766\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-512-256"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/a%20b/c?x=1&y=a%20b&x=0&e=\", algorithm=\"SHA-512-256\", response=\"bbd36b23c987824e979682294a434b04501b0bfabbbd2789eb95cafdc3b81d53\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-512-256"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/v1//items/../z?q=%2F\", algorithm=\"SHA-512-256\", response=\"44656905f4c4025f51c75b6983c84743ff8edff7a66fabe18e0b93df096bf1f0\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-512-256"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/form\", algorithm=\"SHA-512-256\", response=\"7c919b28ee633b6b5bd3751f98b900247b05d92f11f803958832395c72ed53fe\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-512-256"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/\", algorithm=\"SHA-512-256\", response=\"fc3b85c30b3befed2630df6b999e4b1fbdfb73eed8cffcba4c90eebb57c57a44\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-512-256-sess",
+    "qop": "auth-int"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/a%20b/c?x=1&y=a%20b&x=0&e=\", algorithm=\"SHA-512-256-sess\", qop=auth-int, nc=00000001, cnonce=\"c0\", response=\"d368586b14bc94a02bd3c85ef54e055c0083384e8962bd38e0b1064ea526bd8d\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-512-256-sess",
+    "qop": "auth-int"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/v1//items/../z?q=%2F\", algorithm=\"SHA-512-256-sess\", qop=auth-int, nc=00000001, cnonce=\"c0\", response=\"3ef8459fb28d84fdef1b40eda9da3f84ad3d1f4e9270f53abbc9b95d1acc0d64\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-512-256-sess",
+    "qop": "auth-int"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/form\", algorithm=\"SHA-512-256-sess\", qop=auth-int, nc=00000001, cnonce=\"c0\", response=\"7abb77ccbbe6a27d01d567b563ff68cf37111b82f6893720b03cccc269ccad00\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "digest",
+   "params": {
+    "username": "u",
+    "password": "p",
+    "realm": "r",
+    "nonce": "n0",
+    "clientNonce": "c0",
+    "nonceCount": "00000001",
+    "algorithm": "SHA-512-256-sess",
+    "qop": "auth-int"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Digest username=\"u\", realm=\"r\", nonce=\"n0\", uri=\"/\", algorithm=\"SHA-512-256-sess\", qop=auth-int, nc=00000001, cnonce=\"c0\", response=\"66d2441d72aa77924f3e53f51e79e14cc23afba86aa49a4843ce484561310a58\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha256",
+    "nonce": "abc",
+    "timestamp": "1700000000"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", mac=\"H4AWmafDjeTEkyeCQqBKpn/oLu01xEwpyaFbtkqdMjc=\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha256",
+    "nonce": "abc",
+    "timestamp": "1700000000"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", mac=\"cm6K1m6ohau8gHZKXXgAGasmJ0UBbHsMYLDvzbtUX5E=\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha256",
+    "nonce": "abc",
+    "timestamp": "1700000000"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", mac=\"pBrAMNoXgd9SWVUGB8rA0Zew2BnTGDuSqU5CxD+sI+g=\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha256",
+    "nonce": "abc",
+    "timestamp": "1700000000"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", mac=\"ZmeI6vdIyu9LBi7Ipu3BmbmxwLUm6emRCSdqDFIOfRs=\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha1",
+    "nonce": "abc",
+    "timestamp": "1700000000",
+    "extraData": "a\"b\\c",
+    "app": "ap",
+    "delegation": "dl"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", ext=\"a\\\"b\\\\c\", mac=\"2bYi3juyUjG7CQqAacg0NKFdr/4=\", app=\"ap\", dlg=\"dl\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha1",
+    "nonce": "abc",
+    "timestamp": "1700000000",
+    "extraData": "a\"b\\c",
+    "app": "ap",
+    "delegation": "dl"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", ext=\"a\\\"b\\\\c\", mac=\"yfMGeibzsefLoqfGZaC6DFVyokM=\", app=\"ap\", dlg=\"dl\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha1",
+    "nonce": "abc",
+    "timestamp": "1700000000",
+    "extraData": "a\"b\\c",
+    "app": "ap",
+    "delegation": "dl"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", ext=\"a\\\"b\\\\c\", mac=\"PVeKXdnAeGbvIh5kxEJKtfQgVJQ=\", app=\"ap\", dlg=\"dl\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha1",
+    "nonce": "abc",
+    "timestamp": "1700000000",
+    "extraData": "a\"b\\c",
+    "app": "ap",
+    "delegation": "dl"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", ext=\"a\\\"b\\\\c\", mac=\"1v/EnM9JRoj25PWMnLoTuA6q4fo=\", app=\"ap\", dlg=\"dl\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha256",
+    "nonce": "abc",
+    "timestamp": "1700000000",
+    "includePayloadHash": true
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", mac=\"H4AWmafDjeTEkyeCQqBKpn/oLu01xEwpyaFbtkqdMjc=\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha256",
+    "nonce": "abc",
+    "timestamp": "1700000000",
+    "includePayloadHash": true
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", hash=\"OobA+oRuoPfghwhY92XDjxFQt/ngiHU7h18UGsfjPn0=\", mac=\"+CzH4CpU4ukvGaLFxdrbbRisxAJiJcGjRfZQGLY9Fy4=\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha256",
+    "nonce": "abc",
+    "timestamp": "1700000000",
+    "includePayloadHash": true
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", hash=\"jE+g1rEp4dQd/6v7EHw2m7bkh47p7+6oxDgA8Lppz48=\", mac=\"e1qNaB7g6yIe+vly7MgXQKBH/HTQFVY0c4T9/nLdznI=\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "hawk",
+   "params": {
+    "authId": "id",
+    "authKey": "key",
+    "algorithm": "sha256",
+    "nonce": "abc",
+    "timestamp": "1700000000",
+    "includePayloadHash": true
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Hawk id=\"id\", ts=\"1700000000\", nonce=\"abc\", mac=\"ZmeI6vdIyu9LBi7Ipu3BmbmxwLUm6emRCSdqDFIOfRs=\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"ACNDUzv%2FA301oNMaoKEuJNLlCvE%3D\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"Ce6iDkkyLnKngjue4KxpQRkNwlk%3D\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"%2BvM9tpZyj9GO7QcJN5uq6E2cAww%3D\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"4a0va%2Fr4v7xJSs%2BrObBIbhDQW8M%3D\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": false
+   },
+   "request": "get",
+   "headers": [],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e=&oauth_consumer_key=ck&oauth_token=tk&oauth_signature_method=HMAC-SHA1&oauth_timestamp=1700000000&oauth_nonce=nn&oauth_version=1.0&oauth_signature=ACNDUzv%2FA301oNMaoKEuJNLlCvE%3D"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": false
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F&oauth_consumer_key=ck&oauth_token=tk&oauth_signature_method=HMAC-SHA1&oauth_timestamp=1700000000&oauth_nonce=nn&oauth_version=1.0&oauth_signature=Ce6iDkkyLnKngjue4KxpQRkNwlk%3D"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": false
+   },
+   "request": "form",
+   "headers": [],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ],
+    [
+     "oauth_consumer_key",
+     "ck"
+    ],
+    [
+     "oauth_token",
+     "tk"
+    ],
+    [
+     "oauth_signature_method",
+     "HMAC-SHA1"
+    ],
+    [
+     "oauth_timestamp",
+     "1700000000"
+    ],
+    [
+     "oauth_nonce",
+     "nn"
+    ],
+    [
+     "oauth_version",
+     "1.0"
+    ],
+    [
+     "oauth_signature",
+     "+vM9tpZyj9GO7QcJN5uq6E2cAww="
+    ]
+   ]
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": false
+   },
+   "request": "root",
+   "headers": [],
+   "url": "https://example.com?oauth_consumer_key=ck&oauth_token=tk&oauth_signature_method=HMAC-SHA1&oauth_timestamp=1700000000&oauth_nonce=nn&oauth_version=1.0&oauth_signature=4a0va%2Fr4v7xJSs%2BrObBIbhDQW8M%3D"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA256",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "realm": "R m",
+    "callback": "http://cb/?a=1",
+    "verifier": "v"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth realm=\"R%20m\",oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA256\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_callback=\"http%3A%2F%2Fcb%2F%3Fa%3D1\",oauth_verifier=\"v\",oauth_signature=\"djhXX9%2F2%2Fie%2FLbx8TnZpiya%2BebjWUMJyo8WTmRbdi0A%3D\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA256",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "realm": "R m",
+    "callback": "http://cb/?a=1",
+    "verifier": "v"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "OAuth realm=\"R%20m\",oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA256\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_callback=\"http%3A%2F%2Fcb%2F%3Fa%3D1\",oauth_verifier=\"v\",oauth_signature=\"fuFhYEe2jLXXQGC%2F9oyGArgllu21%2BettuCDXFkcCUqw%3D\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA256",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "realm": "R m",
+    "callback": "http://cb/?a=1",
+    "verifier": "v"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth realm=\"R%20m\",oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA256\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_callback=\"http%3A%2F%2Fcb%2F%3Fa%3D1\",oauth_verifier=\"v\",oauth_signature=\"ZFttOSydmcV06UgPgUFGdklfwJDt%2FRXyKqFEeiTDESQ%3D\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA256",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "realm": "R m",
+    "callback": "http://cb/?a=1",
+    "verifier": "v"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth realm=\"R%20m\",oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA256\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_callback=\"http%3A%2F%2Fcb%2F%3Fa%3D1\",oauth_verifier=\"v\",oauth_signature=\"oUJ6M2001nP6nzsTErc11vF2b1oBPbtHI4u4HNVXkuk%3D\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA512",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "includeBodyHash": true
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA512\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_body_hash=\"z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg%2FSpIdNs6c5H0NE8XYXysP%2BDGNKHfuwvY7kxvUdBeoGlODJ6%2BSfaPg%3D%3D\",oauth_signature=\"6jOcmPjK7aCKNwvypjdaDLjRU3SI7Wyc%2BeiA6j9u%2FMWdt49tafRWHtD0AbK69CViKqkAy0qksKQMICHeh1eubQ%3D%3D\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA512",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "includeBodyHash": true
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA512\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_body_hash=\"utS5MIF482yISyaftpG3G5Q91vcQYiz8y1Wr%2BeNhnfoTSqzyOgmwQTrzPiBIDR%2FndULpROu7LBsIGTT6APWLzQ%3D%3D\",oauth_signature=\"QfPS6VNWDxeGi8uK4mWjI5DwXAORfYmPYJ9r1day2REy8pfTEJctiV0pvzAJEGkm1pYifrlLvRxVeSrV%2F%2BKk1w%3D%3D\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA512",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "includeBodyHash": true
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA512\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"iv5iGzPhNruLG1VY58D4oongJAkKDDlz6CA8QiW2E5Nff3pqD%2FHAMqTktEDZcjp0FKVrhjkac%2B0Kf5C7Pe8uew%3D%3D\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA512",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "includeBodyHash": true
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"HMAC-SHA512\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_body_hash=\"z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg%2FSpIdNs6c5H0NE8XYXysP%2BDGNKHfuwvY7kxvUdBeoGlODJ6%2BSfaPg%3D%3D\",oauth_signature=\"2a4RB9kNLhquDTvsZkLl26em%2BV6LSwSJ8mNpWK3nayRXzhHYSQ6qFedhDoQ4kRRn05gzqv9WAXvg%2F9ex4p1F4A%3D%3D\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "PLAINTEXT",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"PLAINTEXT\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"c%2526s%26ts\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "PLAINTEXT",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"PLAINTEXT\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"c%2526s%26ts\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "PLAINTEXT",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"PLAINTEXT\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"c%2526s%26ts\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "PLAINTEXT",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"PLAINTEXT\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"c%2526s%26ts\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "RSA-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "privateKey": "$RSA"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"RSA-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"Csj3cd0xxlhSLgPa7CwXBicJd07eTRYu%2BlgS3JebuVVhwEGGWOWFbXmt4eaDSje%2FPMdTtlsVPomoUAuOO%2F0PaZkdVXs1MaF9wg4JXmIIwWQ61S1QmgMd96ebEVpDX11oKhgyUWZ7XFJ5DDrGHewlt3mVhq1Q7uTZ%2FzGzhc1s2poghhKbYID9RedeWjrRYNRk87ZLLNen3ERjI6dTMXHOBluBAHoWIpwrd7knN81VvZ%2BMgXmXORSBiDsrgs36HYK%2FmjiQ%2FH8wAl%2FXAcTJbXvVswihCVPZjMUq1K%2BjUknmkhV7%2FsiPZhAFIhJvSNA9XYa2oahYNjiZwy3YdAF3rcb03A%3D%3D\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "RSA-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "privateKey": "$RSA"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"RSA-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"IsAuXD%2BsNzsZ%2BFW2Rnz4SrjVc2Sv0%2F1ex1vRDXQgLZBCxqed%2FylPc%2BM5w%2F2OiCz%2Bp0%2Bbi%2B9fdDFbae01RWBnLvVoYUUMbfrDxAeLA4l3GD%2Bj22tihpgtf8xw1GZSCROQVwS%2BHz%2FuMhzAGE9EyZ%2B%2BWh41zPKApfOolHktgnG7gCHtE%2BXb5Z%2F0awFuf%2FUJI4u7CujJL%2FijwDkCmABXs8XFDyVr8b071a0Uu%2BcxtM4iMg0v176%2FOLEkYaVKvum4ZNbLBM6JAHiXPHI2NbxNvjkyUPyssUK7K3UGbyMOc%2BsUKfGrEI5ECmEOFFW8yjrQDgM4FEB%2Bdrnaksg1ejzqxwgaPA%3D%3D\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "RSA-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "privateKey": "$RSA"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"RSA-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"KjpnfZiJJ2oorG1o6q6HOHMTrM2xQ1jeH3GQp7ekjIHiM4vkRwpesWq%2FHDtX3HsCc3n4a7ZiAdzLVN6g7x7xUaDz3z%2B%2FkX8m6qrUZen06tYN8Ibi%2FeAJhBlLmecUg4eDi1Zp4qyxjMl0Tq%2FGCO%2BggsLppYImGNgsgtHexJsOdIiTsPxEuQ7mJQrkaCiJWqa%2F49NvMykv8SrNsbfWwXSpp5ytPBEtvvNm%2FgN195efhKI6ZlkXqLaez1xSmecXq5nFDzpt1cEPBPsz5BelodBZJxLxzWeg%2F6u%2B9k%2F6CvOmpXWuZ1iiPfcXpMXu9cPorOgS4VnW7d19PzOK%2Fb2t5RkV3A%3D%3D\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "RSA-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "privateKey": "$RSA"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"RSA-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"kSQQ5fHhiBVjoH3NG%2BwkXzzraeCyeOYT8WEzZgGCF2CPLdE4o%2Fgh8jj0DSRcLn9lJl4fzfTWh7eN%2BfvRunptSr14bXHjUcQ0i8UtkxFZEC7zfu4q4A3BO0P4NqLJkai3LKPaCLqk90lg57Gwg8CdBCtuWBhxEYytEyu4hABrO9nmpUQLe0OQRzrHnqzJeVh91oi7rV5XS0l4083nmIUeFyXfuXcG%2Fd7N%2F%2Fk8rxuQ%2BtrgkbmTfrMTKUSHFE4skA8Y1GR%2FnJjJnuxeYM6aQuvv8NHPiYTQiLLQPW6nyUZiZzCs8YEustMZqsY%2By%2Fyia2lzAU51r8KXnh7hDdP5eE2UmQ%3D%3D\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "RSA-SHA256",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "privateKey": "$RSA",
+    "includeBodyHash": true
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"RSA-SHA256\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_body_hash=\"47DEQpj8HBSa%2B%2FTImW%2B5JCeuQeRkm5NMpJWZG3hSuFU%3D\",oauth_signature=\"KHRZKTOznvp754L6BvUCdEyWsbfvb%2BZ7G00APq2Cc6gBsOpKKHynJd7w2%2B9BrKy%2Bp77g9VnLF%2FGCzdjlJgZltqIZfJGHk7R9%2FXuPyEmlAF41jDURtAsEH87DLCi6DQr5tgx7AnjEyhrydkuNeG%2FO93GGFTgeXJeVXs3IWNC1gLYRJb1g%2FbfHJBq4eFUm1nLk9IotbyPU70Kq1RYbPhhgwjJg2dEkB8wcCNb3h63uzqNc%2FIoRYZ%2Brp8744AThcviEQ8CBcnnnLRNEUO9ltEBuy0pwNQweI%2B4pUO8d6KGmgQJaSltCdJZMrgXK%2FxsRzKhveVPrHC4DbKvLPbQJmuuwng%3D%3D\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "RSA-SHA256",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "privateKey": "$RSA",
+    "includeBodyHash": true
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"RSA-SHA256\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_body_hash=\"s6CSpq9IgH%2BpSCsu4UAQVXXaom1bJLPA5gp%2BLe5mg7E%3D\",oauth_signature=\"e%2BBWXNv46BGZio61Wkbnfs4DxS8AxhbkXgmLnYs4ybNiDc9W%2BVQDqulFm5W3xITb8emujCzEG%2BQaI9P10FIe%2BCWXgPO7Cy6QTcK7o1%2BWv02NytNFlF051M0rzRAdPe%2Bw6%2FoZuenXhsrKO1XZmuhnSIc3AmM8aZqgFjyAkfaYPVe%2FgnB23vIxIEfyovOkVb7gZsORNsEq8I6ibqqXqOpH5fdcfk85QQcCPP9t0YYJyrs3WvUleq9jVlnc%2FHD%2BxuFl%2FcZbhzO1UhWaOPWSi8wpAfP717rGiaFo6UViynR8p4Tr2wVhV0VMg2OgllP1741I1elD5sVUZDq8kPb0wKWatg%3D%3D\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "RSA-SHA256",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "privateKey": "$RSA",
+    "includeBodyHash": true
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"RSA-SHA256\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"fj8eETY%2Bvn7RO7G%2BmdTWyvocOASlk6TU45yVaCWJDLbW4iautV42bVxEqHCaBnEtKqTuK%2Bk%2FZpGIwWdlZkeeIacs6OQzzBDZ2dNIzgRgGTsdtUFYIrdaJ3xKCZmpz65A5RAB4vfwCwdDgXCucgNT6IaTwo82H0sOoo9suX5DgLADPExpMWwLhZgS8xMUgjcodCWeaNZNxX9npWO7jUOnW%2FaeiAVsxEGn7gk4SwHMx%2BZmNe0RKNktJ2n4kMDAXI%2B3mzUFssWO3iyeV5KoCY423wUdZrMEgkHbjuO6JGUbpn0PA11tJEDORgn8P%2FE1enC8N17DsMKOpve4E%2FAo2yYrNg%3D%3D\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "tk",
+    "tokenSecret": "ts",
+    "signatureMethod": "RSA-SHA256",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "privateKey": "$RSA",
+    "includeBodyHash": true
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_token=\"tk\",oauth_signature_method=\"RSA-SHA256\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_body_hash=\"47DEQpj8HBSa%2B%2FTImW%2B5JCeuQeRkm5NMpJWZG3hSuFU%3D\",oauth_signature=\"E8aF6qwl%2FHM7nZRAYF0yZ8KIKzGG5DSd07vB%2FXZ%2FO97aTNFo23FZWNThbNrJeD2AVoeaL3iGgEuuDK%2BbW0SWIrkDE%2FRQIX%2Ba3PPEauUM3H4yg%2BOjv3OplPfqigmDu4y7XYMWSPuMSy2FyahmLjaeJDov8NYlt7as5iCnX7QDECVJhaw96hfgVpIAaP8iZBwkqSvOdCQ9eW7oi5bbuy%2FpDKYV%2Bwykyz1jZv4yyHDDH30hxYt5qm1IS3gz0KVoYDjwyoNhbdGbmztyAe2w%2Fli7LGhgiEMUKUb0NKH%2FPWwEYGllocVmJJly8twCfAFoidCTqgvqecc7XCjqH0Dlnz4heQ%3D%3D\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "",
+    "tokenSecret": "",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "addEmptyParamsToSign": true
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"kzXIAxueVkOFDbKat2cb62RrAhM%3D\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "",
+    "tokenSecret": "",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "addEmptyParamsToSign": true
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"sE55CSspvHZBI6jztNwTJbTlgvg%3D\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "",
+    "tokenSecret": "",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "addEmptyParamsToSign": true
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"kaoE9C%2FMx2Vy2h8fVSg3UcWEFqo%3D\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "",
+    "tokenSecret": "",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "addEmptyParamsToSign": true
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"3sVrYfTF69C5%2Fcc6tOeMvhXb86Q%3D\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "disableHeaderEncoding": true
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"ultFjq4P36jdxLv2qTIam3xen+A=\""
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "disableHeaderEncoding": true
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"0ohXYmojqINHta4/dY9yxhuJJEg=\""
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "disableHeaderEncoding": true
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"MW/mAUMHbTpAWvpWtF6SaTCCMNU=\""
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "oauth1",
+   "params": {
+    "consumerKey": "ck",
+    "consumerSecret": "c&s",
+    "token": "",
+    "tokenSecret": "ts",
+    "signatureMethod": "HMAC-SHA1",
+    "timestamp": "1700000000",
+    "nonce": "nn",
+    "version": "1.0",
+    "addParamsToHeader": true,
+    "disableHeaderEncoding": true
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "OAuth oauth_consumer_key=\"ck\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1700000000\",oauth_nonce=\"nn\",oauth_version=\"1.0\",oauth_signature=\"JwHdlskr+oesTUcd2UKT5F3cY5E=\""
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Host",
+     "example.com:8080"
+    ],
+    [
+     "X-Amz-Date",
+     "20240102T030405Z"
+    ],
+    [
+     "Authorization",
+     "AWS4-HMAC-SHA256 Credential=AK/20240102/us-east-1/execute-api/aws4_request, SignedHeaders=host;x-amz-date, Signature=4403526de7621dfab547379f2ad7c92ce1ae44c75a64f7f572c5015f56b73c8d"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "X-Amz-Content-Sha256",
+     "b3a092a6af48807fa9482b2ee140105575daa26d5b24b3c0e60a7e2dee6683b1"
+    ],
+    [
+     "Host",
+     "api.example.com"
+    ],
+    [
+     "X-Amz-Date",
+     "20240102T030405Z"
+    ],
+    [
+     "Authorization",
+     "AWS4-HMAC-SHA256 Credential=AK/20240102/us-east-1/execute-api/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-b, Signature=80d308947608af354e543e2be468e4e8f8b5f64d03dc09d80a706ca9d84bb893"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "X-Amz-Content-Sha256",
+     "1be4a0bf65ab09ed25aac5a1707ace89220ade2428f9b8b1ba1ef5ef35e5e0e4"
+    ],
+    [
+     "Host",
+     "example.com"
+    ],
+    [
+     "X-Amz-Date",
+     "20240102T030405Z"
+    ],
+    [
+     "Authorization",
+     "AWS4-HMAC-SHA256 Credential=AK/20240102/us-east-1/execute-api/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=b0ed5f6f6a6fc8d6da913e127d3c35a579f0f217daa67e23086ef81504ee8633"
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Host",
+     "example.com"
+    ],
+    [
+     "X-Amz-Date",
+     "20240102T030405Z"
+    ],
+    [
+     "Authorization",
+     "AWS4-HMAC-SHA256 Credential=AK/20240102/us-east-1/execute-api/aws4_request, SignedHeaders=host;x-amz-date, Signature=60080ac5bcda83e0c899da3ea78c73778fb04051c4da575fe8a1bf273244d5c7"
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "sessionToken": "st/+=",
+    "region": "eu-west-1",
+    "service": "s3"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Host",
+     "example.com:8080"
+    ],
+    [
+     "X-Amz-Security-Token",
+     "st/+="
+    ],
+    [
+     "X-Amz-Content-Sha256",
+     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    [
+     "X-Amz-Date",
+     "20240102T030405Z"
+    ],
+    [
+     "Authorization",
+     "AWS4-HMAC-SHA256 Credential=AK/20240102/eu-west-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=6c80d5ef72d56a6079e275b6c4cef70bf2ab14c8ad34d1226fbb8442ed01e775"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "sessionToken": "st/+=",
+    "region": "eu-west-1",
+    "service": "s3"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "X-Amz-Content-Sha256",
+     "b3a092a6af48807fa9482b2ee140105575daa26d5b24b3c0e60a7e2dee6683b1"
+    ],
+    [
+     "Host",
+     "api.example.com"
+    ],
+    [
+     "X-Amz-Security-Token",
+     "st/+="
+    ],
+    [
+     "X-Amz-Date",
+     "20240102T030405Z"
+    ],
+    [
+     "Authorization",
+     "AWS4-HMAC-SHA256 Credential=AK/20240102/eu-west-1/s3/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token;x-b, Signature=9c15694eb4c5f1079bdc68e31091a5dc94b59a84713604c164bffaf017a09621"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "sessionToken": "st/+=",
+    "region": "eu-west-1",
+    "service": "s3"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "X-Amz-Content-Sha256",
+     "1be4a0bf65ab09ed25aac5a1707ace89220ade2428f9b8b1ba1ef5ef35e5e0e4"
+    ],
+    [
+     "Host",
+     "example.com"
+    ],
+    [
+     "X-Amz-Security-Token",
+     "st/+="
+    ],
+    [
+     "X-Amz-Date",
+     "20240102T030405Z"
+    ],
+    [
+     "Authorization",
+     "AWS4-HMAC-SHA256 Credential=AK/20240102/eu-west-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=d772601a66d42ef8317b246bc0536e07627e385188b04b667cde2ecf474f0ac2"
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "sessionToken": "st/+=",
+    "region": "eu-west-1",
+    "service": "s3"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Host",
+     "example.com"
+    ],
+    [
+     "X-Amz-Security-Token",
+     "st/+="
+    ],
+    [
+     "X-Amz-Content-Sha256",
+     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    [
+     "X-Amz-Date",
+     "20240102T030405Z"
+    ],
+    [
+     "Authorization",
+     "AWS4-HMAC-SHA256 Credential=AK/20240102/eu-west-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=5facb7d07c35c34b83e70ff57d010fa6d9ab8578a5617c5ed2a8b78602a86b05"
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "addAuthDataToQuery": true
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Host",
+     "example.com:8080"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e=&X-Amz-Date=20240102T030405Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK%2F20240102%2Fus-east-1%2Fexecute-api%2Faws4_request&X-Amz-SignedHeaders=host&X-Amz-Signature=f6853fb54a45482cf3e3322f1147edc358c577c3b209fc2a9d1b0dbbf0b2652d"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "addAuthDataToQuery": true
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Host",
+     "api.example.com"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F&X-Amz-Date=20240102T030405Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK%2F20240102%2Fus-east-1%2Fexecute-api%2Faws4_request&X-Amz-SignedHeaders=content-type%3Bhost%3Bx-b&X-Amz-Signature=5ee0755a3fd4bf7e7661fc4455ef021be992a421cee148e1d7ef1615d05210b7"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "addAuthDataToQuery": true
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Host",
+     "example.com"
+    ]
+   ],
+   "url": "http://example.com/form?X-Amz-Date=20240102T030405Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK%2F20240102%2Fus-east-1%2Fexecute-api%2Faws4_request&X-Amz-SignedHeaders=host&X-Amz-Signature=1f56890e439c84e45be5664755b4ff39cfea91c4c6972b2e3bfa0a893fffc945",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "addAuthDataToQuery": true
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Host",
+     "example.com"
+    ]
+   ],
+   "url": "https://example.com?X-Amz-Date=20240102T030405Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK%2F20240102%2Fus-east-1%2Fexecute-api%2Faws4_request&X-Amz-SignedHeaders=host&X-Amz-Signature=02cf2e7f812a947ac146cfc9f2a29d5692aaa4bf232c6aedb6afe881f067139f"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "addAuthDataToQuery": true,
+    "sessionToken": "st/+=",
+    "service": "s3"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Host",
+     "example.com:8080"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e=&X-Amz-Security-Token=st%2F%2B%3D&X-Amz-Expires=86400&X-Amz-Date=20240102T030405Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK%2F20240102%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-SignedHeaders=host&X-Amz-Signature=525e03ea0acd9db554b792ac332898f7902fcb30adfb46730310512aa0fda074"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "addAuthDataToQuery": true,
+    "sessionToken": "st/+=",
+    "service": "s3"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Host",
+     "api.example.com"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F&X-Amz-Security-Token=st%2F%2B%3D&X-Amz-Expires=86400&X-Amz-Date=20240102T030405Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK%2F20240102%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-SignedHeaders=content-type%3Bhost%3Bx-b&X-Amz-Signature=7d00ccb192e16cb556153077d26813e64a3f9c29841f5ed8e7fbf9590b8493d1"
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "addAuthDataToQuery": true,
+    "sessionToken": "st/+=",
+    "service": "s3"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Host",
+     "example.com"
+    ]
+   ],
+   "url": "http://example.com/form?X-Amz-Security-Token=st%2F%2B%3D&X-Amz-Expires=86400&X-Amz-Date=20240102T030405Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK%2F20240102%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-SignedHeaders=host&X-Amz-Signature=2b450463784a40f4617f6d647a8f8229fb7a8a1af9cebfa34ef8a5e0c6c00451",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "aws4",
+   "params": {
+    "accessKey": "AK",
+    "secretKey": "SK",
+    "addAuthDataToQuery": true,
+    "sessionToken": "st/+=",
+    "service": "s3"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Host",
+     "example.com"
+    ]
+   ],
+   "url": "https://example.com?X-Amz-Security-Token=st%2F%2B%3D&X-Amz-Expires=86400&X-Amz-Date=20240102T030405Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK%2F20240102%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-SignedHeaders=host&X-Amz-Signature=864fd0b7b4b1055725ffb73d9c8b9aee95d46b3830dbd4613993caabdb2e45c0"
+  },
+  {
+   "type": "edgegrid",
+   "params": {
+    "accessToken": "at",
+    "clientToken": "ct",
+    "clientSecret": "cs",
+    "nonce": "nn",
+    "timestamp": "20240102T03:04:05+0000"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "EG1-HMAC-SHA256 client_token=ct;access_token=at;timestamp=20240102T03:04:05+0000;nonce=nn;signature=At2Sy5ZA8O8Gma7DlWB4syE2xTyHuehXrFR6/JHT/6A="
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "edgegrid",
+   "params": {
+    "accessToken": "at",
+    "clientToken": "ct",
+    "clientSecret": "cs",
+    "nonce": "nn",
+    "timestamp": "20240102T03:04:05+0000"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "EG1-HMAC-SHA256 client_token=ct;access_token=at;timestamp=20240102T03:04:05+0000;nonce=nn;signature=7z3bGstNKCoBDJS9SQlpKRFslWWD2U8t6zVDiJRnp4M="
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "edgegrid",
+   "params": {
+    "accessToken": "at",
+    "clientToken": "ct",
+    "clientSecret": "cs",
+    "nonce": "nn",
+    "timestamp": "20240102T03:04:05+0000"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "EG1-HMAC-SHA256 client_token=ct;access_token=at;timestamp=20240102T03:04:05+0000;nonce=nn;signature=3YFVQtcAR9rwYYxSi/wNhcsawmqiHmJ8MCdUwZ4Hq6I="
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "edgegrid",
+   "params": {
+    "accessToken": "at",
+    "clientToken": "ct",
+    "clientSecret": "cs",
+    "nonce": "nn",
+    "timestamp": "20240102T03:04:05+0000"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "EG1-HMAC-SHA256 client_token=ct;access_token=at;timestamp=20240102T03:04:05+0000;nonce=nn;signature=YewSOtGKPtALPGGvcl+nAeQqKAi03NIkr5YXb1G32Kg="
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "edgegrid",
+   "params": {
+    "accessToken": "at",
+    "clientToken": "ct",
+    "clientSecret": "cs",
+    "nonce": "nn",
+    "timestamp": "",
+    "headersToSign": "X-B, content-type",
+    "baseURL": "https://base.example.net/x",
+    "maxBodySize": 4
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "EG1-HMAC-SHA256 client_token=ct;access_token=at;timestamp=20240102T03:04:05+0000;nonce=nn;signature=361qmdNPqNL3wVxVXyj+O3FmnL5ZCrkT48tb33ePgKk="
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "edgegrid",
+   "params": {
+    "accessToken": "at",
+    "clientToken": "ct",
+    "clientSecret": "cs",
+    "nonce": "nn",
+    "timestamp": "",
+    "headersToSign": "X-B, content-type",
+    "baseURL": "https://base.example.net/x",
+    "maxBodySize": 4
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "EG1-HMAC-SHA256 client_token=ct;access_token=at;timestamp=20240102T03:04:05+0000;nonce=nn;signature=EhUn+J1BZ7HP0m/ew9U+ebbzA+SzEOaLMsw8lORTW94="
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "edgegrid",
+   "params": {
+    "accessToken": "at",
+    "clientToken": "ct",
+    "clientSecret": "cs",
+    "nonce": "nn",
+    "timestamp": "",
+    "headersToSign": "X-B, content-type",
+    "baseURL": "https://base.example.net/x",
+    "maxBodySize": 4
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "EG1-HMAC-SHA256 client_token=ct;access_token=at;timestamp=20240102T03:04:05+0000;nonce=nn;signature=bm5U/ST+0K6cySRJ0LbjCdlkseIfQrA1uOwAf+Omimc="
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "edgegrid",
+   "params": {
+    "accessToken": "at",
+    "clientToken": "ct",
+    "clientSecret": "cs",
+    "nonce": "nn",
+    "timestamp": "",
+    "headersToSign": "X-B, content-type",
+    "baseURL": "https://base.example.net/x",
+    "maxBodySize": 4
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "EG1-HMAC-SHA256 client_token=ct;access_token=at;timestamp=20240102T03:04:05+0000;nonce=nn;signature=gK4RGbYTB5cJ/xk/++MfrW0ZkLX377XlhrlKPB7EnZY="
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS256",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIiwibiI6Mn0.KxgvajJlQkAQCZQ03w8_tg_QftS30A_r1DF7BoC7rEc"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS256",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIiwibiI6Mn0.KxgvajJlQkAQCZQ03w8_tg_QftS30A_r1DF7BoC7rEc"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS256",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIiwibiI6Mn0.KxgvajJlQkAQCZQ03w8_tg_QftS30A_r1DF7BoC7rEc"
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS256",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIiwibiI6Mn0.KxgvajJlQkAQCZQ03w8_tg_QftS30A_r1DF7BoC7rEc"
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS512",
+    "secret": "c2VjcmV0",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "isSecretBase64Encoded": true,
+    "header": "{\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "headerPrefix": "Tok"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Tok eyJraWQiOiJrIiwidHlwIjoiSldUIiwiYWxnIjoiSFM1MTIifQ.eyJzdWIiOiIxIiwibiI6Mn0.I35T8LU4KZInxaCXY6nYAcqebFtynBqnQbyT0K-zpT4z-Z_hGnI0Z1dAjZcu8VYjMbDcgA8-UCcY0siyN577JQ"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS512",
+    "secret": "c2VjcmV0",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "isSecretBase64Encoded": true,
+    "header": "{\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "headerPrefix": "Tok"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Tok eyJraWQiOiJrIiwidHlwIjoiSldUIiwiYWxnIjoiSFM1MTIifQ.eyJzdWIiOiIxIiwibiI6Mn0.I35T8LU4KZInxaCXY6nYAcqebFtynBqnQbyT0K-zpT4z-Z_hGnI0Z1dAjZcu8VYjMbDcgA8-UCcY0siyN577JQ"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS512",
+    "secret": "c2VjcmV0",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "isSecretBase64Encoded": true,
+    "header": "{\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "headerPrefix": "Tok"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Tok eyJraWQiOiJrIiwidHlwIjoiSldUIiwiYWxnIjoiSFM1MTIifQ.eyJzdWIiOiIxIiwibiI6Mn0.I35T8LU4KZInxaCXY6nYAcqebFtynBqnQbyT0K-zpT4z-Z_hGnI0Z1dAjZcu8VYjMbDcgA8-UCcY0siyN577JQ"
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS512",
+    "secret": "c2VjcmV0",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "isSecretBase64Encoded": true,
+    "header": "{\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "headerPrefix": "Tok"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Tok eyJraWQiOiJrIiwidHlwIjoiSldUIiwiYWxnIjoiSFM1MTIifQ.eyJzdWIiOiIxIiwibiI6Mn0.I35T8LU4KZInxaCXY6nYAcqebFtynBqnQbyT0K-zpT4z-Z_hGnI0Z1dAjZcu8VYjMbDcgA8-UCcY0siyN577JQ"
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS384",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "addTokenTo": "queryParam",
+    "queryParamKey": "jw"
+   },
+   "request": "get",
+   "headers": [],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e=&jw=eyJhbGciOiJIUzM4NCJ9.eyJzdWIiOiIxIiwibiI6Mn0.jxav-agynrZ_NAvQPwM6mt2v3vQiGcTTHfUpKzptg72DXnBLT-xTvLf8ZejWbEgg"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS384",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "addTokenTo": "queryParam",
+    "queryParamKey": "jw"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F&jw=eyJhbGciOiJIUzM4NCJ9.eyJzdWIiOiIxIiwibiI6Mn0.jxav-agynrZ_NAvQPwM6mt2v3vQiGcTTHfUpKzptg72DXnBLT-xTvLf8ZejWbEgg"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS384",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "addTokenTo": "queryParam",
+    "queryParamKey": "jw"
+   },
+   "request": "form",
+   "headers": [],
+   "url": "http://example.com/form?jw=eyJhbGciOiJIUzM4NCJ9.eyJzdWIiOiIxIiwibiI6Mn0.jxav-agynrZ_NAvQPwM6mt2v3vQiGcTTHfUpKzptg72DXnBLT-xTvLf8ZejWbEgg",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "HS384",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "addTokenTo": "queryParam",
+    "queryParamKey": "jw"
+   },
+   "request": "root",
+   "headers": [],
+   "url": "https://example.com?jw=eyJhbGciOiJIUzM4NCJ9.eyJzdWIiOiIxIiwibiI6Mn0.jxav-agynrZ_NAvQPwM6mt2v3vQiGcTTHfUpKzptg72DXnBLT-xTvLf8ZejWbEgg"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "RS256",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "privateKey": "$RSA",
+    "headerPrefix": ""
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIiwibiI6Mn0.BK8CWeUCgbrkU-Z1vHdVAkH2cfwpb4mpe4zy0QgjYhQHdP1K0kuGPQrjTHqsn90MQqmH3c1rGKftNLDs9jgq-U1SgtrS8xOxL15C3i-dUUjP8o1A85jdcu-ZJj194B_26jfulRa-Ic2MOu9dpj-oDV5FA532C5RKGqepEG5PzSGr4b4IIg4gJYEaWIEabXP-TvRnY6WiZw7UjOZWlSy01Xwni2FfGhsNkP_EILrGYuQV8GxlgrzQx65NL3_WPqBuoG_KdyNDIky5EGeysfdJVdV8ts-0m54TP7y6RYxxNp72RyTFgB5X1sm6z4fU0yhtwzT6VWMTUe94lzprTKa3VQ"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "RS256",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "privateKey": "$RSA",
+    "headerPrefix": ""
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIiwibiI6Mn0.BK8CWeUCgbrkU-Z1vHdVAkH2cfwpb4mpe4zy0QgjYhQHdP1K0kuGPQrjTHqsn90MQqmH3c1rGKftNLDs9jgq-U1SgtrS8xOxL15C3i-dUUjP8o1A85jdcu-ZJj194B_26jfulRa-Ic2MOu9dpj-oDV5FA532C5RKGqepEG5PzSGr4b4IIg4gJYEaWIEabXP-TvRnY6WiZw7UjOZWlSy01Xwni2FfGhsNkP_EILrGYuQV8GxlgrzQx65NL3_WPqBuoG_KdyNDIky5EGeysfdJVdV8ts-0m54TP7y6RYxxNp72RyTFgB5X1sm6z4fU0yhtwzT6VWMTUe94lzprTKa3VQ"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "RS256",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "privateKey": "$RSA",
+    "headerPrefix": ""
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIiwibiI6Mn0.BK8CWeUCgbrkU-Z1vHdVAkH2cfwpb4mpe4zy0QgjYhQHdP1K0kuGPQrjTHqsn90MQqmH3c1rGKftNLDs9jgq-U1SgtrS8xOxL15C3i-dUUjP8o1A85jdcu-ZJj194B_26jfulRa-Ic2MOu9dpj-oDV5FA532C5RKGqepEG5PzSGr4b4IIg4gJYEaWIEabXP-TvRnY6WiZw7UjOZWlSy01Xwni2FfGhsNkP_EILrGYuQV8GxlgrzQx65NL3_WPqBuoG_KdyNDIky5EGeysfdJVdV8ts-0m54TP7y6RYxxNp72RyTFgB5X1sm6z4fU0yhtwzT6VWMTUe94lzprTKa3VQ"
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "RS256",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "privateKey": "$RSA",
+    "headerPrefix": ""
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIiwibiI6Mn0.BK8CWeUCgbrkU-Z1vHdVAkH2cfwpb4mpe4zy0QgjYhQHdP1K0kuGPQrjTHqsn90MQqmH3c1rGKftNLDs9jgq-U1SgtrS8xOxL15C3i-dUUjP8o1A85jdcu-ZJj194B_26jfulRa-Ic2MOu9dpj-oDV5FA532C5RKGqepEG5PzSGr4b4IIg4gJYEaWIEabXP-TvRnY6WiZw7UjOZWlSy01Xwni2FfGhsNkP_EILrGYuQV8GxlgrzQx65NL3_WPqBuoG_KdyNDIky5EGeysfdJVdV8ts-0m54TP7y6RYxxNp72RyTFgB5X1sm6z4fU0yhtwzT6VWMTUe94lzprTKa3VQ"
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "RS512",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "privateKey": "$RSA"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzUxMiJ9.eyJzdWIiOiIxIiwibiI6Mn0.FQVo7J_GFYCTL5swzwgZUmEMM0USTtz6HY0EUiUtnLebENZzYvRUlKtSkwFP0NM6iyN4JOt9eyR__-365mSg_H3kiobKUb6M1utEUvX1olgn5qSCVdBbrdM3iARSAQSoEAb-0CBvQnW7gwgQXfYF3nohSQHsXUbHt9jo3MXJ-ONVKs9v6ipoCvcsXolXyzixVtpf-V2MgTeaJ3-fgCrNVTFAmVy4DV7H5a83pJvMJ1WvppfqsYXZgU6O7_mvM56m9HFey31Tl8d4D3erBvvCNDW34k7jmo2GNrT5VbUxmr-FDo-2aqoKUdeQWsYkz49AvDZ3T-haw5LiVzbHoJc9NA"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "RS512",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "privateKey": "$RSA"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzUxMiJ9.eyJzdWIiOiIxIiwibiI6Mn0.FQVo7J_GFYCTL5swzwgZUmEMM0USTtz6HY0EUiUtnLebENZzYvRUlKtSkwFP0NM6iyN4JOt9eyR__-365mSg_H3kiobKUb6M1utEUvX1olgn5qSCVdBbrdM3iARSAQSoEAb-0CBvQnW7gwgQXfYF3nohSQHsXUbHt9jo3MXJ-ONVKs9v6ipoCvcsXolXyzixVtpf-V2MgTeaJ3-fgCrNVTFAmVy4DV7H5a83pJvMJ1WvppfqsYXZgU6O7_mvM56m9HFey31Tl8d4D3erBvvCNDW34k7jmo2GNrT5VbUxmr-FDo-2aqoKUdeQWsYkz49AvDZ3T-haw5LiVzbHoJc9NA"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "RS512",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "privateKey": "$RSA"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzUxMiJ9.eyJzdWIiOiIxIiwibiI6Mn0.FQVo7J_GFYCTL5swzwgZUmEMM0USTtz6HY0EUiUtnLebENZzYvRUlKtSkwFP0NM6iyN4JOt9eyR__-365mSg_H3kiobKUb6M1utEUvX1olgn5qSCVdBbrdM3iARSAQSoEAb-0CBvQnW7gwgQXfYF3nohSQHsXUbHt9jo3MXJ-ONVKs9v6ipoCvcsXolXyzixVtpf-V2MgTeaJ3-fgCrNVTFAmVy4DV7H5a83pJvMJ1WvppfqsYXZgU6O7_mvM56m9HFey31Tl8d4D3erBvvCNDW34k7jmo2GNrT5VbUxmr-FDo-2aqoKUdeQWsYkz49AvDZ3T-haw5LiVzbHoJc9NA"
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "jwt",
+   "params": {
+    "algorithm": "RS512",
+    "secret": "s3cret",
+    "payload": "{\"sub\":\"1\",\"n\":2}",
+    "privateKey": "$RSA"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzUxMiJ9.eyJzdWIiOiIxIiwibiI6Mn0.FQVo7J_GFYCTL5swzwgZUmEMM0USTtz6HY0EUiUtnLebENZzYvRUlKtSkwFP0NM6iyN4JOt9eyR__-365mSg_H3kiobKUb6M1utEUvX1olgn5qSCVdBbrdM3iARSAQSoEAb-0CBvQnW7gwgQXfYF3nohSQHsXUbHt9jo3MXJ-ONVKs9v6ipoCvcsXolXyzixVtpf-V2MgTeaJ3-fgCrNVTFAmVy4DV7H5a83pJvMJ1WvppfqsYXZgU6O7_mvM56m9HFey31Tl8d4D3erBvvCNDW34k7jmo2GNrT5VbUxmr-FDo-2aqoKUdeQWsYkz49AvDZ3T-haw5LiVzbHoJc9NA"
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "asap",
+   "params": {
+    "alg": "RS256",
+    "kid": "k",
+    "iss": "i",
+    "aud": "a",
+    "privateKey": "$RSA",
+    "claims": "{\"jti\":\"fixed\",\"extra\":[1]}"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6ImsifQ.eyJqdGkiOiJmaXhlZCIsImV4dHJhIjpbMV0sImlhdCI6MTcwNDE2NDY0NSwiaXNzIjoiaSIsInN1YiI6ImkiLCJhdWQiOiJhIiwiZXhwIjoxNzA0MTY4MjQ1fQ.Eq0CN0-xRQNzN6NqY8YtYCrXRuxEdrP8tKYVrC2O7ZKZ7jyNW-6GG9quU1ntOGeSt02UzyCJUxtIlxHUIGIlxaJju7piFSPbUZ0J27Vfm9Y7NrWjHYZmejyP-IFtO_2P91QtyKYC8DeZF8EUrZg_cny1m_dAjVMQDoxnc-SBHwwwGpc_esfsI3QIAdME61AdQE9tIuw7Hpl2B6oTJ4jiMmbq3Fu7ongLny7_j0XZs7KwkXQSKOfOCh91B6C0-6P9E46x8r2trHhZMHHfUJ_oujBw3GcXbuLE3k87HtZYI4zB-ZRZQ0UvAgEdvDfpcfN3tojwqLB3gV2YJXivTWEYPQ"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "asap",
+   "params": {
+    "alg": "RS256",
+    "kid": "k",
+    "iss": "i",
+    "aud": "a",
+    "privateKey": "$RSA",
+    "claims": "{\"jti\":\"fixed\",\"extra\":[1]}"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6ImsifQ.eyJqdGkiOiJmaXhlZCIsImV4dHJhIjpbMV0sImlhdCI6MTcwNDE2NDY0NSwiaXNzIjoiaSIsInN1YiI6ImkiLCJhdWQiOiJhIiwiZXhwIjoxNzA0MTY4MjQ1fQ.Eq0CN0-xRQNzN6NqY8YtYCrXRuxEdrP8tKYVrC2O7ZKZ7jyNW-6GG9quU1ntOGeSt02UzyCJUxtIlxHUIGIlxaJju7piFSPbUZ0J27Vfm9Y7NrWjHYZmejyP-IFtO_2P91QtyKYC8DeZF8EUrZg_cny1m_dAjVMQDoxnc-SBHwwwGpc_esfsI3QIAdME61AdQE9tIuw7Hpl2B6oTJ4jiMmbq3Fu7ongLny7_j0XZs7KwkXQSKOfOCh91B6C0-6P9E46x8r2trHhZMHHfUJ_oujBw3GcXbuLE3k87HtZYI4zB-ZRZQ0UvAgEdvDfpcfN3tojwqLB3gV2YJXivTWEYPQ"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "asap",
+   "params": {
+    "alg": "RS256",
+    "kid": "k",
+    "iss": "i",
+    "aud": "a",
+    "privateKey": "$RSA",
+    "claims": "{\"jti\":\"fixed\",\"extra\":[1]}"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6ImsifQ.eyJqdGkiOiJmaXhlZCIsImV4dHJhIjpbMV0sImlhdCI6MTcwNDE2NDY0NSwiaXNzIjoiaSIsInN1YiI6ImkiLCJhdWQiOiJhIiwiZXhwIjoxNzA0MTY4MjQ1fQ.Eq0CN0-xRQNzN6NqY8YtYCrXRuxEdrP8tKYVrC2O7ZKZ7jyNW-6GG9quU1ntOGeSt02UzyCJUxtIlxHUIGIlxaJju7piFSPbUZ0J27Vfm9Y7NrWjHYZmejyP-IFtO_2P91QtyKYC8DeZF8EUrZg_cny1m_dAjVMQDoxnc-SBHwwwGpc_esfsI3QIAdME61AdQE9tIuw7Hpl2B6oTJ4jiMmbq3Fu7ongLny7_j0XZs7KwkXQSKOfOCh91B6C0-6P9E46x8r2trHhZMHHfUJ_oujBw3GcXbuLE3k87HtZYI4zB-ZRZQ0UvAgEdvDfpcfN3tojwqLB3gV2YJXivTWEYPQ"
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "asap",
+   "params": {
+    "alg": "RS256",
+    "kid": "k",
+    "iss": "i",
+    "aud": "a",
+    "privateKey": "$RSA",
+    "claims": "{\"jti\":\"fixed\",\"extra\":[1]}"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6ImsifQ.eyJqdGkiOiJmaXhlZCIsImV4dHJhIjpbMV0sImlhdCI6MTcwNDE2NDY0NSwiaXNzIjoiaSIsInN1YiI6ImkiLCJhdWQiOiJhIiwiZXhwIjoxNzA0MTY4MjQ1fQ.Eq0CN0-xRQNzN6NqY8YtYCrXRuxEdrP8tKYVrC2O7ZKZ7jyNW-6GG9quU1ntOGeSt02UzyCJUxtIlxHUIGIlxaJju7piFSPbUZ0J27Vfm9Y7NrWjHYZmejyP-IFtO_2P91QtyKYC8DeZF8EUrZg_cny1m_dAjVMQDoxnc-SBHwwwGpc_esfsI3QIAdME61AdQE9tIuw7Hpl2B6oTJ4jiMmbq3Fu7ongLny7_j0XZs7KwkXQSKOfOCh91B6C0-6P9E46x8r2trHhZMHHfUJ_oujBw3GcXbuLE3k87HtZYI4zB-ZRZQ0UvAgEdvDfpcfN3tojwqLB3gV2YJXivTWEYPQ"
+    ]
+   ],
+   "url": "https://example.com"
+  },
+  {
+   "type": "asap",
+   "params": {
+    "alg": "RS384",
+    "kid": "k",
+    "iss": "i",
+    "aud": "a",
+    "sub": "s",
+    "exp": "60",
+    "privateKey": "$RSA",
+    "claims": "{\"jti\":\"fixed\"}"
+   },
+   "request": "get",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzM4NCIsImtpZCI6ImsifQ.eyJqdGkiOiJmaXhlZCIsImlhdCI6MTcwNDE2NDY0NSwiaXNzIjoiaSIsInN1YiI6InMiLCJhdWQiOiJhIiwiZXhwIjoxNzA0MTY0NzA1fQ.Sqll3WcXF1Xsg0RiQvAgFNac_4zL77A_n2JsKdyfdDby8FYn_e1WtcvJt2uNk7GA7cKpkeZCRBDCPjQbN-ZlRT8pnZF0S3S0KEpFk8FLtdtbP0AtfsOB5IWncDvSRRKH87m_7MzzTq4cYk6icy8BMTxBX8CO7WnWIFQbLaYCDBeCacF5WoWfzUNDD9eJ_2alpR4-19D48Rm8DF75fVXxrxfpDajCKYPsbHKiyGWUsZ542YDc81Khq3rJV5Q_zhglQySbs-T-wIs-OuyhlunStc8KlOFg7qOs1Udljs2hXIlm7gkNxUTo_trI96xitVPU2m8ob2c-DtARQItIQC9fUA"
+    ]
+   ],
+   "url": "http://Example.com:8080/a%20b/c?x=1&y=a%20b&x=0&e="
+  },
+  {
+   "type": "asap",
+   "params": {
+    "alg": "RS384",
+    "kid": "k",
+    "iss": "i",
+    "aud": "a",
+    "sub": "s",
+    "exp": "60",
+    "privateKey": "$RSA",
+    "claims": "{\"jti\":\"fixed\"}"
+   },
+   "request": "post",
+   "headers": [
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "X-B",
+     " two   words "
+    ],
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzM4NCIsImtpZCI6ImsifQ.eyJqdGkiOiJmaXhlZCIsImlhdCI6MTcwNDE2NDY0NSwiaXNzIjoiaSIsInN1YiI6InMiLCJhdWQiOiJhIiwiZXhwIjoxNzA0MTY0NzA1fQ.Sqll3WcXF1Xsg0RiQvAgFNac_4zL77A_n2JsKdyfdDby8FYn_e1WtcvJt2uNk7GA7cKpkeZCRBDCPjQbN-ZlRT8pnZF0S3S0KEpFk8FLtdtbP0AtfsOB5IWncDvSRRKH87m_7MzzTq4cYk6icy8BMTxBX8CO7WnWIFQbLaYCDBeCacF5WoWfzUNDD9eJ_2alpR4-19D48Rm8DF75fVXxrxfpDajCKYPsbHKiyGWUsZ542YDc81Khq3rJV5Q_zhglQySbs-T-wIs-OuyhlunStc8KlOFg7qOs1Udljs2hXIlm7gkNxUTo_trI96xitVPU2m8ob2c-DtARQItIQC9fUA"
+    ]
+   ],
+   "url": "https://api.example.com/v1//items/../z?q=%2F"
+  },
+  {
+   "type": "asap",
+   "params": {
+    "alg": "RS384",
+    "kid": "k",
+    "iss": "i",
+    "aud": "a",
+    "sub": "s",
+    "exp": "60",
+    "privateKey": "$RSA",
+    "claims": "{\"jti\":\"fixed\"}"
+   },
+   "request": "form",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzM4NCIsImtpZCI6ImsifQ.eyJqdGkiOiJmaXhlZCIsImlhdCI6MTcwNDE2NDY0NSwiaXNzIjoiaSIsInN1YiI6InMiLCJhdWQiOiJhIiwiZXhwIjoxNzA0MTY0NzA1fQ.Sqll3WcXF1Xsg0RiQvAgFNac_4zL77A_n2JsKdyfdDby8FYn_e1WtcvJt2uNk7GA7cKpkeZCRBDCPjQbN-ZlRT8pnZF0S3S0KEpFk8FLtdtbP0AtfsOB5IWncDvSRRKH87m_7MzzTq4cYk6icy8BMTxBX8CO7WnWIFQbLaYCDBeCacF5WoWfzUNDD9eJ_2alpR4-19D48Rm8DF75fVXxrxfpDajCKYPsbHKiyGWUsZ542YDc81Khq3rJV5Q_zhglQySbs-T-wIs-OuyhlunStc8KlOFg7qOs1Udljs2hXIlm7gkNxUTo_trI96xitVPU2m8ob2c-DtARQItIQC9fUA"
+    ]
+   ],
+   "url": "http://example.com/form",
+   "form": [
+    [
+     "b",
+     "x y&z"
+    ],
+    [
+     "a",
+     "it's"
+    ]
+   ]
+  },
+  {
+   "type": "asap",
+   "params": {
+    "alg": "RS384",
+    "kid": "k",
+    "iss": "i",
+    "aud": "a",
+    "sub": "s",
+    "exp": "60",
+    "privateKey": "$RSA",
+    "claims": "{\"jti\":\"fixed\"}"
+   },
+   "request": "root",
+   "headers": [
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiJSUzM4NCIsImtpZCI6ImsifQ.eyJqdGkiOiJmaXhlZCIsImlhdCI6MTcwNDE2NDY0NSwiaXNzIjoiaSIsInN1YiI6InMiLCJhdWQiOiJhIiwiZXhwIjoxNzA0MTY0NzA1fQ.Sqll3WcXF1Xsg0RiQvAgFNac_4zL77A_n2JsKdyfdDby8FYn_e1WtcvJt2uNk7GA7cKpkeZCRBDCPjQbN-ZlRT8pnZF0S3S0KEpFk8FLtdtbP0AtfsOB5IWncDvSRRKH87m_7MzzTq4cYk6icy8BMTxBX8CO7WnWIFQbLaYCDBeCacF5WoWfzUNDD9eJ_2alpR4-19D48Rm8DF75fVXxrxfpDajCKYPsbHKiyGWUsZ542YDc81Khq3rJV5Q_zhglQySbs-T-wIs-OuyhlunStc8KlOFg7qOs1Udljs2hXIlm7gkNxUTo_trI96xitVPU2m8ob2c-DtARQItIQC9fUA"
+    ]
+   ],
+   "url": "https://example.com"
+  }
+ ]
+}

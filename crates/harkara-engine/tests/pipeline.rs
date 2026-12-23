@@ -1,6 +1,6 @@
 use echo_server::{start, Log};
 use harkara_engine::{run, RunEvent, RunOptions, RunSummary, Session};
-use harkara_model::Collection;
+use harkara_model::{Auth, Collection};
 use harkara_vars::{Scope, ScopeKind};
 use serde_json::{json, Value};
 
@@ -239,4 +239,74 @@ async fn a_run_stops_when_its_time_is_up() {
     let (s, _) = go(&mut Session::default(), items, options).await;
     assert_eq!(s.executions.len(), 1);
     assert!(s.error.unwrap().contains("timed out"));
+}
+
+fn digest_auth() -> Value {
+    json!({"type": "digest", "digest": [{"key": "username", "value": "{{user}}"}, {"key": "password", "value": "pass"}]})
+}
+
+#[tokio::test]
+async fn digest_auth_answers_the_challenge_once() {
+    let (h, log) = start().await;
+    let r = || {
+        json!([{"name": "r", "event": [script("test", "pm.test('' + pm.response.code, () => {})")],
+        "request": {"url": format!("http://{h}/digest?id={{{{$guid}}}}"), "auth": digest_auth()}}])
+    };
+    let mut s = Session::default();
+    s.variables
+        .scope_mut(ScopeKind::Global)
+        .set("user", json!("user"));
+    let (sum, _) = go(&mut s, r(), RunOptions::default()).await;
+    assert_eq!(sum.executions[0].assertions[0].name, "200");
+    assert_eq!(sum.executions[0].exchanges.len(), 2);
+    let sent = paths(&log);
+    assert_eq!(
+        sent[0], sent[1],
+        "dynamic variables must not change between attempts"
+    );
+    s.variables
+        .scope_mut(ScopeKind::Global)
+        .set("user", json!("nobody"));
+    let (sum, _) = go(&mut s, r(), RunOptions::default()).await;
+    assert_eq!(sum.executions[0].assertions[0].name, "401");
+    assert_eq!(paths(&log).len(), 4);
+}
+
+#[tokio::test]
+async fn oauth1_can_sign_into_the_form_body() {
+    let (h, log) = start().await;
+    let auth = Auth::new(
+        "oauth1",
+        &[
+            ("consumerKey", "ck"),
+            ("consumerSecret", "cs"),
+            ("signatureMethod", "HMAC-SHA1"),
+        ],
+    )
+    .to_value();
+    let body = json!({"mode": "urlencoded", "urlencoded": [{"key": "a", "value": "1 2"}]});
+    go(&mut Session::default(), json!([{"name": "r", "request": {"method": "POST", "url": format!("http://{h}/post"), "auth": auth, "body": body}}]), RunOptions::default()).await;
+    let sent = String::from_utf8(log.lock().unwrap()[0].body.clone()).unwrap();
+    assert!(
+        sent.starts_with("a=1%202&oauth_consumer_key=ck&") && sent.contains("&oauth_signature="),
+        "{sent}"
+    );
+}
+
+#[tokio::test]
+async fn aws_signs_file_bodies() {
+    let (h, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("f"), "hello").unwrap();
+    let mut s = Session::default();
+    s.settings.working_dir = dir.path().into();
+    let auth = Auth::new("awsv4", &[("accessKey", "a"), ("secretKey", "s")]).to_value();
+    let body = json!({"mode": "file", "file": {"src": "f"}});
+    go(&mut s, json!([{"name": "r", "request": {"method": "PUT", "url": format!("http://{h}/put"), "auth": auth, "body": body}}]), RunOptions::default()).await;
+    let log = log.lock().unwrap();
+    assert_eq!(log[0].body, b"hello");
+    assert_eq!(
+        log[0].header("x-amz-content-sha256"),
+        Some("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+    );
 }

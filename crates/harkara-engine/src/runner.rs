@@ -1,9 +1,10 @@
 use crate::{
-    build::build,
+    build::{build, resolve},
     prepare,
     scripts::{run_phase, Cursor, Phase},
     Item, Session,
 };
+use harkara_auth::respond;
 use harkara_http::{Exchange, Response};
 use harkara_model::Collection;
 use harkara_script::Assertion;
@@ -148,20 +149,35 @@ async fn execute(
 }
 
 async fn transfer(session: &Session, item: &Item) -> Result<Response, String> {
-    let (request, http) = build(
-        &item.request,
-        item.auth.as_ref(),
-        &item.behavior,
-        &session.variables,
-        &session.settings,
-    )
-    .map_err(|e| e.to_string())?;
+    let (request, mut auth) = resolve(&item.request, item.auth.as_ref(), &session.variables);
     let jar = (item.behavior["disableCookies"] != true).then_some(&*session.cookies);
-    session
-        .client
-        .send(request, &http, jar)
-        .await
-        .map_err(|e| e.to_string())
+    let mut earlier = vec![];
+    loop {
+        let built = build(
+            request.clone(),
+            auth.as_ref(),
+            &item.behavior,
+            &session.settings,
+        );
+        let (request, http) = built.map_err(|e| e.to_string())?;
+        let mut response = session
+            .client
+            .send(request, &http, jar)
+            .await
+            .map_err(|e| e.to_string())?;
+        let last = response.last();
+        let again = match &mut auth {
+            Some(a) => {
+                respond(a, last.status, &last.response_headers).map_err(|e| e.to_string())?
+            }
+            None => false,
+        };
+        earlier.append(&mut response.exchanges);
+        if !again {
+            response.exchanges = earlier;
+            return Ok(response);
+        }
+    }
 }
 
 /// Sends a single request with its scripts, as the Send button does.

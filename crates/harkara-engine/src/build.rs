@@ -54,14 +54,12 @@ pub enum BuildError {
 const USER_AGENT: &str = concat!("HarkaraRuntime/", env!("CARGO_PKG_VERSION"));
 const METHODS_WITHOUT_BODY: &[&str] = &["GET", "COPY", "HEAD", "PURGE", "UNLOCK"];
 
-/// Resolves variables, signs the request and adds the automatic headers.
-pub fn build(
+/// Resolves variables. Dynamic ones get their value here, so this must happen once per send.
+pub fn resolve(
     request: &Value,
     auth: Option<&Auth>,
-    behavior: &Value,
     variables: &Variables,
-    s: &Settings,
-) -> Result<(http::Request, http::Settings), BuildError> {
+) -> (Request, Option<Auth>) {
     let mut typed = Request::from_value(&variables.resolve_value(request));
     // The URL is resolved as text and parsed again, because a variable may hold any part of it.
     typed.url = Url::parse(&variables.resolve(&Url::from_value(&request["url"]).to_string()));
@@ -73,9 +71,17 @@ pub fn build(
             .map(|(k, v)| (k.clone(), variables.resolve_value(v)))
             .collect(),
     });
+    (typed, auth)
+}
 
-    let mut headers: Vec<KeyValue> = typed
-        .headers
+/// Signs a resolved request and adds the automatic headers.
+pub fn build(
+    mut typed: Request,
+    auth: Option<&Auth>,
+    behavior: &Value,
+    s: &Settings,
+) -> Result<(http::Request, http::Settings), BuildError> {
+    let mut headers: Vec<KeyValue> = std::mem::take(&mut typed.headers)
         .into_iter()
         .filter(|h| !h.disabled && !h.key.is_empty())
         .collect();
@@ -86,28 +92,64 @@ pub fn build(
         .rev()
         .find(|h| h.key.eq_ignore_ascii_case("content-type"));
     let content_type = content_type.map(|h| h.value.clone());
-    let (payload, body_type) = match typed.body.as_ref().filter(|_| !prune) {
+    let (mut payload, body_type) = match typed.body.as_ref().filter(|_| !prune) {
         Some(b) => payload(b, content_type.as_deref(), s)?,
         None => (Payload::Empty, None),
     };
 
-    if let Some(auth) = &auth {
+    let raw_url = behavior["disableUrlEncoding"] == true;
+    let mut own = headers.len();
+    if let Some(auth) = auth {
+        let before = headers.clone();
+        if let (
+            Payload::Segments(_),
+            Some(Body {
+                mode: BodyMode::File { src: Some(src), .. },
+                ..
+            }),
+            true,
+        ) = (&payload, &typed.body, signs_body(auth))
+        {
+            let read = std::fs::read(locate(src, s)?);
+            payload = Payload::Bytes(read.map_err(|source| BuildError::File {
+                path: src.clone(),
+                source,
+            })?);
+        }
         let body = match &payload {
             Payload::Empty => Some(&[][..]),
             Payload::Bytes(b) => Some(b.as_slice()),
             Payload::Segments(_) => None,
+        };
+        let form = match typed.body.as_ref().filter(|_| !prune).map(|b| &b.mode) {
+            Some(BodyMode::UrlEncoded(pairs)) => {
+                Some(pairs.iter().filter(|p| !p.disabled).cloned().collect())
+            }
+            _ => None,
         };
         let mut signable = Signable {
             method: &typed.method,
             url: typed.url,
             headers,
             body,
+            form: Clone::clone(&form),
+            raw_url,
         };
         sign(auth, &mut signable)?;
+        let signed: Option<Vec<KeyValue>> = signable.form;
         (typed.url, headers) = (signable.url, signable.headers);
+        own = before
+            .iter()
+            .zip(&headers)
+            .take_while(|(a, b)| a == b)
+            .count();
+        if signed != form {
+            let pairs = signed.unwrap_or_default();
+            payload =
+                Payload::Bytes(form_urlencode(&pairs.iter().collect::<Vec<_>>()).into_bytes());
+        }
     }
 
-    let raw_url = behavior["disableUrlEncoding"] == true;
     let url = typed.url.to_wire(raw_url);
     let disabled = |name: &str| {
         let list = behavior["disabledSystemHeaders"].as_object();
@@ -122,11 +164,6 @@ pub fn build(
     let chunked = headers
         .iter()
         .any(|h| h.key.eq_ignore_ascii_case("transfer-encoding"));
-    let mut add = |name: &str, value: String| {
-        if !disabled(name) && !headers.iter().any(|h| h.key.eq_ignore_ascii_case(name)) {
-            headers.push(KeyValue::new(name, value));
-        }
-    };
     // `postman-request` sets the type of forms itself, after the automatic headers.
     let (early, late) = match &typed.body {
         Some(Body {
@@ -135,9 +172,15 @@ pub fn build(
         }) => (None, body_type),
         _ => (body_type, None),
     };
-    if let Some(t) = early {
-        add("Content-Type", t);
+    if let Some(t) = early.filter(|_| content_type.is_none() && !disabled("content-type")) {
+        // Before the headers that signing added.
+        headers.insert(own, KeyValue::new("Content-Type", t));
     }
+    let mut add = |name: &str, value: String| {
+        if !disabled(name) && !headers.iter().any(|h| h.key.eq_ignore_ascii_case(name)) {
+            headers.push(KeyValue::new(name, value));
+        }
+    };
     add("User-Agent", USER_AGENT.into());
     add("Accept", "*/*".into());
     add("Cache-Control", "no-cache".into());
@@ -181,6 +224,17 @@ pub fn build(
         },
         settings,
     ))
+}
+
+/// Whether the signature covers the body, which then has to be read into memory.
+fn signs_body(auth: &Auth) -> bool {
+    match auth.kind.as_str() {
+        "awsv4" | "aws4" | "edgegrid" => true,
+        "hawk" => auth.flag("includePayloadHash"),
+        "oauth1" => auth.flag("includeBodyHash"),
+        "digest" => auth.get("qop") == "auth-int",
+        _ => false,
+    }
 }
 
 /// The body and the content type it implies.

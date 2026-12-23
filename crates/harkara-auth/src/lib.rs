@@ -1,10 +1,19 @@
 //! Request signing. One function per auth type, with the parameter names Postman stores.
 
-use base64::{prelude::BASE64_STANDARD, Engine};
+mod aws;
+mod crypto;
+mod digest;
+mod jwt;
+mod mac;
+pub mod ntlm;
+mod oauth1;
+
 use harkara_model::{
     url::{Param, Url},
     Auth, KeyValue,
 };
+use serde_json::json;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum AuthError {
@@ -22,9 +31,21 @@ pub struct Signable<'a> {
     pub headers: Vec<KeyValue>,
     /// `None` when the body is a stream whose bytes are not known.
     pub body: Option<&'a [u8]>,
+    /// Fields of a URL-encoded body. OAuth 1.0 may add to them.
+    pub form: Option<Vec<KeyValue>>,
+    /// Send the URL without encoding it.
+    pub raw_url: bool,
 }
 
 impl Signable<'_> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+        let found = self
+            .headers
+            .iter()
+            .find(|h| h.key.eq_ignore_ascii_case(name));
+        found.map(|h| h.value.as_str())
+    }
+
     pub(crate) fn remove_header(&mut self, name: &str) {
         self.headers.retain(|h| !h.key.eq_ignore_ascii_case(name));
     }
@@ -42,14 +63,22 @@ impl Signable<'_> {
 
 /// Signs a request in place. Missing credentials leave it unchanged, as in Postman.
 pub fn sign(auth: &Auth, r: &mut Signable) -> Result<(), AuthError> {
+    sign_at(auth, r, now().as_secs())
+}
+
+fn now() -> std::time::Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+/// Signs with `now` as the time, in seconds since 1970.
+pub fn sign_at(auth: &Auth, r: &mut Signable, now: u64) -> Result<(), AuthError> {
     match auth.kind.as_str() {
         "noauth" => {}
         "basic" => {
             let pair = format!("{}:{}", auth.get("username"), auth.get("password"));
-            r.set_header(
-                "Authorization",
-                format!("Basic {}", BASE64_STANDARD.encode(pair)),
-            );
+            r.set_header("Authorization", format!("Basic {}", crypto::b64(pair)));
         }
         "bearer" => {
             let token = auth.get("token");
@@ -88,7 +117,71 @@ pub fn sign(auth: &Auth, r: &mut Signable) -> Result<(), AuthError> {
                 r.set_header("Authorization", format!("{prefix}{gap}{token}"));
             }
         }
+        "digest" => digest::sign(auth, r)?,
+        "oauth1" => oauth1::sign(auth, r, now)?,
+        "hawk" => mac::hawk(auth, r, now)?,
+        "edgegrid" => mac::edgegrid(auth, r, now)?,
+        "awsv4" | "aws4" => aws::sign(auth, r, now)?,
+        "jwt" => jwt::sign(auth, r)?,
+        "asap" => jwt::asap(auth, r, now)?,
+        "ntlm" => {
+            r.remove_header("Authorization");
+            let message = auth.get(NTLM_MESSAGE);
+            if !message.is_empty() {
+                r.set_header("Authorization", message);
+            }
+        }
         other => return Err(AuthError::Unsupported(other.into())),
     }
     Ok(())
+}
+
+/// Where the next NTLM message waits between requests. Never saved.
+const NTLM_MESSAGE: &str = "_message";
+
+/// Reads a response to a Digest or NTLM request. `true` means: sign and send again.
+pub fn respond(
+    auth: &mut Auth,
+    status: u16,
+    headers: &[(String, String)],
+) -> Result<bool, AuthError> {
+    if !matches!(status, 401 | 403) || auth.flag("disableRetryRequest") {
+        return Ok(false);
+    }
+    let offers = headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("www-authenticate"));
+    let offer = |scheme: &str| {
+        let starts = |v: &str| {
+            v.get(..scheme.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(scheme))
+        };
+        offers.clone().map(|(_, v)| v.trim()).find(|v| starts(v))
+    };
+    match auth.kind.as_str() {
+        "digest" => Ok(offer("digest ").is_some_and(|c| digest::respond(auth, c))),
+        "ntlm" => {
+            let user = ntlm::User::new(
+                auth.get("domain"),
+                auth.get("workstation"),
+                auth.get("username"),
+                auth.get("password"),
+            );
+            let message = match auth.get(NTLM_MESSAGE).as_str() {
+                "" if offer("ntlm").is_some() || offer("negotiate").is_some() => {
+                    ntlm::negotiate(&user.domain, &user.workstation)
+                }
+                first if first == ntlm::negotiate(&user.domain, &user.workstation) => {
+                    let challenge = offer("ntlm ").ok_or_else(|| {
+                        AuthError::Invalid("the server did not send an NTLM challenge".into())
+                    })?;
+                    ntlm::authenticate(challenge, &user, rand::random(), now().as_millis() as u64)?
+                }
+                _ => return Ok(false),
+            };
+            auth.params.insert(NTLM_MESSAGE.into(), json!(message));
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }

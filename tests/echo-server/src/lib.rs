@@ -245,9 +245,9 @@ async fn respond(r: &Received, log: &Log) -> (Vec<u8>, bool) {
             b"",
         ),
         ["digest"]
-            if !r
-                .header("authorization")
-                .is_some_and(|a| a.starts_with("Digest ")) =>
+            if !r.header("authorization").is_some_and(|a| {
+                a.starts_with("Digest ") && !a.contains("username=\"nobody\"")
+            }) =>
         {
             let qop = query(&r.path, "qop")
                 .map(|q| format!(", qop=\"{q}\""))
