@@ -55,6 +55,19 @@ impl Default for Session {
 }
 
 impl Session {
+    /// A copy for another user: the same settings and variables, but no cookies.
+    pub fn for_other_user(&self) -> Self {
+        let mut other = Self::sharing(self.client.clone(), Arc::default());
+        other.settings = self.settings.clone();
+        other.variables = self.variables.clone();
+        other.tokens = self.tokens.clone();
+        other.token_owner = self.token_owner.clone();
+        other.cookie_domains = self.cookie_domains.clone();
+        other.script_vault = self.script_vault;
+        other.packages = self.packages.clone();
+        other
+    }
+
     /// A session with its own variables and scripts that shares connections and cookies.
     pub fn sharing(client: Client, cookies: Arc<CookieJar>) -> Self {
         Self {

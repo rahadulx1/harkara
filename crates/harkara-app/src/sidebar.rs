@@ -4,6 +4,7 @@ use crate::{
     action_button,
     app::{Harkara, Side},
     method_color, tab_button,
+    tool::ToolKind,
 };
 use gpui_kit::{
     assets::IconName,
@@ -134,6 +135,22 @@ impl Harkara {
                             });
                         });
                         let (i, n) = (id.clone(), name.clone());
+                        let menu = entry(menu, &app, "Load test", move |a, window, cx| {
+                            let kind = ToolKind::Load { collection: i.clone(), item: None };
+                            a.open_tool(kind, &n, window, cx);
+                        });
+                        let (i, n) = (id.clone(), name.clone());
+                        let menu = entry(menu, &app, "Mock server", move |a, window, cx| {
+                            a.open_tool(ToolKind::Mock { collection: i.clone() }, &n, window, cx);
+                        });
+                        let (i, n) = (id.clone(), name.clone());
+                        let menu = entry(menu, &app, "Write documentation", move |a, window, cx| {
+                            let id = i.clone();
+                            a.ask_path(&format!("{n}.html"), window, cx, move |a, path| {
+                                a.send(Command::ExportDocs { collection: id.clone(), path });
+                            });
+                        });
+                        let (i, n) = (id.clone(), name.clone());
                         let menu = match folder.is_some() {
                             true => entry(menu, &app, "Disconnect the folder", move |a, _, _| {
                                 a.send(Command::CloseFolder(i.clone()));
@@ -197,6 +214,11 @@ impl Harkara {
                             let (c, i, n) = (collection.clone(), id.clone(), name.clone());
                             menu = entry(menu, &app, "Run", move |a, window, cx| {
                                 a.open_runner(c.clone(), Some(i.clone()), n.clone(), window, cx);
+                            });
+                            let (c, i, n) = (collection.clone(), id.clone(), name.clone());
+                            menu = entry(menu, &app, "Load test", move |a, window, cx| {
+                                let kind = ToolKind::Load { collection: c.clone(), item: Some(i.clone()) };
+                                a.open_tool(kind, &n, window, cx);
                             });
                             let (c, i) = (collection.clone(), id.clone());
                             menu = entry(menu, &app, "Edit", move |a, _, _| {

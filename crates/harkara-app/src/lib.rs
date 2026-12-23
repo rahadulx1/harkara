@@ -11,6 +11,7 @@ mod response;
 mod runner;
 mod sidebar;
 mod table;
+mod tool;
 
 pub use app::{Harkara, Launch};
 

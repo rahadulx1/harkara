@@ -7,6 +7,7 @@ use crate::{
     request::{Parent, RequestEvent, RequestTab},
     runner::{RunnerEvent, RunnerTab},
     table::{Table, TableEvent, TableKind},
+    tool::{ToolKind, ToolTab, ToolTabEvent},
     CloseTab, CopyAsCurl, Import, NewTab, NextTab, PreviousTab, SaveRequest, Search, SendRequest,
     ShowCode, ToggleConsole,
 };
@@ -59,6 +60,7 @@ pub(crate) enum Content {
     Environment(EnvironmentTab),
     Runner(Entity<RunnerTab>),
     Connection(Entity<ConnectionTab>),
+    Tool(Entity<ToolTab>),
     /// Settings of a collection or folder, with its variables as loaded.
     Parent(Entity<RequestTab>, Vec<EnvironmentRow>),
 }
@@ -384,6 +386,12 @@ impl Harkara {
                     connection.update(cx, |c, cx| c.show_methods(result, cx));
                 }
             }
+            Event::Tool { tab, event } => {
+                let tab = self.tabs.iter().find(|t| t.id == tab);
+                if let Some(Content::Tool(tool)) = tab.map(|t| &t.content) {
+                    tool.update(cx, |t, cx| t.event(event, cx));
+                }
+            }
             Event::RunStep { tab, step } => {
                 if let Some(runner) = self.runner(tab) {
                     runner.update(cx, |r, cx| r.step(step, cx));
@@ -528,6 +536,34 @@ impl Harkara {
         self.tabs.push(Tab {
             id,
             content: Content::Runner(tab),
+            _changes: vec![changes],
+        });
+        self.activate(self.tabs.len() - 1, window, cx);
+    }
+
+    /// Opens a tab for a mock server, a capture or a load test.
+    pub(crate) fn open_tool(
+        &mut self,
+        kind: ToolKind,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.next_tab;
+        self.next_tab += 1;
+        let tab = cx.new(|cx| ToolTab::new(kind, name, window, cx));
+        let changes = cx.subscribe(&tab, move |this, tab, event, cx| match event {
+            ToolTabEvent::Start => {
+                let environment = this.environment.clone();
+                if let Some(tool) = tab.update(cx, |t, cx| t.start(environment, cx)) {
+                    this.send(Command::StartTool { tab: id, tool });
+                }
+            }
+            ToolTabEvent::Stop => this.send(Command::Cancel(id)),
+        });
+        self.tabs.push(Tab {
+            id,
+            content: Content::Tool(tab),
             _changes: vec![changes],
         });
         self.activate(self.tabs.len() - 1, window, cx);
@@ -1091,6 +1127,7 @@ impl Harkara {
                         (title, String::new(), false)
                     }
                     Content::Connection(c) => (c.read(cx).title(), String::new(), false),
+                    Content::Tool(t) => (t.read(cx).title().to_owned(), String::new(), false),
                     Content::Runner(r) => {
                         (format!("Run {}", r.read(cx).name), String::new(), false)
                     }
@@ -1237,6 +1274,7 @@ impl Harkara {
                 .child(div().id("environment-table").flex_1().min_h_0().overflow_y_scroll().child(e.table.clone()))
                 .into_any_element(),
             Some(Content::Connection(c)) => c.clone().into_any_element(),
+            Some(Content::Tool(tool)) => tool.clone().into_any_element(),
             Some(Content::Runner(runner)) => runner.clone().into_any_element(),
             Some(Content::Parent(tab, _)) => tab.clone().into_any_element(),
             None => div().into_any_element(),
@@ -1346,6 +1384,16 @@ impl Harkara {
                     .icon(IconName::Cookie)
                     .label("Cookies")
                     .on_click(cx.listener(|this, _, window, cx| this.open_cookies(window, cx))),
+            )
+            .child(
+                Button::new("capture")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Radio)
+                    .label("Capture")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_tool(ToolKind::Capture, "", window, cx);
+                    })),
             )
     }
 

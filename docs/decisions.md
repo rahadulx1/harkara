@@ -70,6 +70,12 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - The schema lives as long as the tab. Schema files cannot be imported.
 - "Use" adds an operation with all arguments as variables. Existing variables are not changed.
 
+## Tools in the window
+
+- The menu of a collection starts a mock server or load test and writes documentation. "Capture" is at the bottom. Each runs in a tab, and closing the tab stops it.
+- Captured requests become a new collection when the capture stops. Quitting the app during a capture loses them.
+- Load tests in the window have no data file. Both tools take the variables as they are at the start.
+
 ## Connection tabs
 
 - WebSocket, Socket.IO, MQTT and gRPC open in tabs of their own. They are kept with the open tabs, not in collections, because the v2.1 format has no place for them. An MQTT password typed there is stored as plain text in the local database.
@@ -135,7 +141,6 @@ times have not been measured.
 
 ## Not built yet
 
-- Phase 6: Mock server, capture proxy, load tests and documentation have no window.
 - Phase 7: HTTP/3.
 - Release: installers, signing, updates, crash reports, benchmarks in CI.
 - Window: drag and drop, multiple selection, side-by-side layout.

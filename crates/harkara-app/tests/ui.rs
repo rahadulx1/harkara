@@ -858,3 +858,37 @@ fn a_graphql_schema_helps_to_write_a_query(cx: &mut TestAppContext) {
         })
     });
 }
+
+#[gpui_kit::test]
+fn a_mock_server_and_a_load_test_run_in_tabs(cx: &mut TestAppContext) {
+    let (_runtime, host, _log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let request = json!({"method": "GET", "url": format!("http://{host}/a")});
+    ui.import(json!({"info": {"name": "C", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "item": [{"name": "A", "request": request, "response": [{"name": "ok", "originalRequest": request, "code": 200}]}]}));
+    ui.wait_for("Collection C");
+    ui.mouse("Collection C", MouseButton::Right);
+    ui.wait_for("Mock server");
+    ui.click_label("Mock server");
+    ui.wait_for("Mock C");
+    ui.fill("tool-port", "x");
+    ui.click("tool-run");
+    ui.wait_for("Port is not a valid number");
+    ui.fill("tool-port", "0");
+    ui.click("tool-run");
+    let status = |w: &Window| w.find("tool-status").label().unwrap_or_default().to_owned();
+    ui.until("it listens", |w, _| {
+        status(w).contains("answers with 1 examples")
+    });
+    ui.click("tool-run");
+    ui.wait_for("Stopped");
+
+    ui.mouse("Collection C", MouseButton::Right);
+    ui.wait_for("Load test");
+    ui.click_label("Load test");
+    ui.wait_for("Load test C");
+    ui.fill("tool-seconds", "1");
+    ui.click("tool-run");
+    ui.until("it ends", |w, _| status(w).contains("requests/s"));
+}

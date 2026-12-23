@@ -137,6 +137,40 @@ impl LoadReport {
     pub fn per_second(&self) -> f64 {
         self.total.requests as f64 / self.elapsed.as_secs_f64().max(0.001)
     }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "{} requests in {:.1} s, {:.1} requests/s",
+            self.total.requests,
+            self.elapsed.as_secs_f64(),
+            self.per_second()
+        )
+    }
+
+    /// Columns for a fixed-width font: a head, a line for each request, and the total.
+    pub fn table(&self) -> String {
+        let mut table = format!(
+            "{:<32} {:>9} {:>8} {:>9} {:>9} {:>9} {:>9} {:>9}  failed tests\n",
+            "", "requests", "errors", "avg ms", "p50", "p90", "p95", "p99"
+        );
+        for s in self.items.iter().chain([&self.total]) {
+            let name = s.name.chars().map(|c| if c.is_control() { ' ' } else { c });
+            let name: String = name.take(32).collect();
+            let errors = s.error_rate() * 100.0;
+            table += &format!("{name:<32} {:>9} {errors:>7.1}%", s.requests);
+            for t in [
+                s.average(),
+                s.percentile(50.0),
+                s.percentile(90.0),
+                s.percentile(95.0),
+                s.percentile(99.0),
+            ] {
+                table += &format!(" {t:>9.1}");
+            }
+            table += &format!("  {}\n", s.failed_tests);
+        }
+        table
+    }
 }
 
 /// Folders and name of a request, without the collection.

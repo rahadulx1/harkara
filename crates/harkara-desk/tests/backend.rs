@@ -1,6 +1,8 @@
 use echo_server::start;
 use futures_util::StreamExt;
-use harkara_desk::backend::{combine, Backend, Command, EnvironmentRow, Event, RunSettings};
+use harkara_desk::backend::{
+    combine, Backend, Command, EnvironmentRow, Event, RunSettings, Tool, ToolEvent,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -1368,4 +1370,156 @@ async fn a_schema_is_loaded_with_the_auth_of_the_collection() {
     let log = log.lock().unwrap();
     assert_eq!(log[0].header("authorization"), Some("Bearer tok"));
     assert!(String::from_utf8_lossy(&log[0].body).contains("__schema"));
+}
+
+/// Sends a request over a new connection and returns the answer as text.
+async fn ask(address: &str, request: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut out = vec![];
+    let _ = stream.read_to_end(&mut out).await;
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl App {
+    async fn first_collection(&mut self, text: String) -> String {
+        self.backend.send(Command::Import(text));
+        self.wait(|e| match e {
+            Event::Collections(c) if !c.is_empty() => Some(c[0].id.clone()),
+            _ => None,
+        })
+        .await
+    }
+    async fn tool(&mut self, tab: u64) -> ToolEvent {
+        self.wait(|e| match e {
+            Event::Tool { tab: t, event } if *t == tab => Some(event.clone()),
+            _ => None,
+        })
+        .await
+    }
+}
+
+fn address(event: ToolEvent) -> String {
+    let ToolEvent::Started(text) = event else {
+        panic!("{event:?}")
+    };
+    let (_, rest) = text.split_once("http://").unwrap();
+    rest.split_whitespace().next().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_mock_server_answers_until_it_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let request = json!({"method": "GET", "url": "http://{{host}}/pets"});
+    let text = json!({"info": {"name": "M", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "item": [{"name": "P", "request": request, "response": [{"name": "ok", "originalRequest": request, "code": 200, "body": "cat"}]}]});
+    let collection = app.first_collection(text.to_string()).await;
+    let tool = Tool::Mock {
+        collection,
+        environment: None,
+        port: 0,
+        delay_ms: 0,
+    };
+    app.backend.send(Command::StartTool { tab: 5, tool });
+    let at = address(app.tool(5).await);
+    let answer = ask(
+        &at,
+        "GET /pets HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(answer.ends_with("cat"), "{answer}");
+    assert_eq!(
+        app.tool(5).await,
+        ToolEvent::Line("GET /pets → 200 ok".into())
+    );
+    app.backend.send(Command::Cancel(5));
+    assert_eq!(app.tool(5).await, ToolEvent::Done(Ok("Stopped".into())));
+    assert!(tokio::net::TcpStream::connect(&at).await.is_err());
+}
+
+#[tokio::test]
+async fn captured_requests_become_a_collection() {
+    let (host, _) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let tool = Tool::Capture { port: 0 };
+    app.backend.send(Command::StartTool { tab: 5, tool });
+    let at = address(app.tool(5).await);
+    let request =
+        format!("GET http://{host}/seen HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    assert!(ask(&at, &request).await.contains("200 OK"));
+    let line = ToolEvent::Line(format!("GET http://{host}/seen → 200"));
+    assert_eq!(app.tool(5).await, line);
+    app.backend.send(Command::Cancel(5));
+    let rows = app
+        .wait(|e| match e {
+            Event::Collections(c) if !c.is_empty() => Some((c[0].name.clone(), c[0].rows.len())),
+            _ => None,
+        })
+        .await;
+    assert_eq!(rows, ("Captured requests".to_owned(), 1));
+    assert!(matches!(app.tool(5).await, ToolEvent::Done(Ok(_))));
+    assert!(dir.path().join("ca/ca.pem").exists());
+}
+
+#[tokio::test]
+async fn a_load_test_reports_times() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let id = app.first_collection(collection(&host.to_string())).await;
+    let tool = |id: &str, seconds| Tool::Load {
+        collection: id.into(),
+        item: None,
+        environment: None,
+        users: 3,
+        seconds,
+        profile: harkara_engine::load::Profile::Fixed,
+        delay_ms: 20,
+    };
+    app.backend.send(Command::StartTool {
+        tab: 5,
+        tool: tool(&id, 1),
+    });
+    assert!(matches!(app.tool(5).await, ToolEvent::Started(_)));
+    let mut lines = vec![];
+    loop {
+        match app.tool(5).await {
+            ToolEvent::Line(l) => lines.push(l),
+            ToolEvent::Done(r) => break assert!(r.unwrap().contains("requests/s")),
+            e => panic!("{e:?}"),
+        }
+    }
+    assert!(lines.iter().any(|l| l.starts_with("One")), "{lines:?}");
+    assert!(lines.last().unwrap().starts_with("Total"), "{lines:?}");
+    // The requests use the settings of the collection.
+    assert_eq!(
+        log.lock().unwrap()[0].header("authorization"),
+        Some("Bearer tok")
+    );
+    app.backend.send(Command::StartTool {
+        tab: 6,
+        tool: tool(&id, 100),
+    });
+    app.tool(6).await;
+    app.backend.send(Command::Cancel(6));
+    assert_eq!(app.tool(6).await, ToolEvent::Done(Ok("Stopped".into())));
+}
+
+#[tokio::test]
+async fn documentation_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let id = app.first_collection(collection("h")).await;
+    for name in ["d.html", "d.md"] {
+        let (collection, path) = (id.clone(), dir.path().join(name));
+        app.backend.send(Command::ExportDocs { collection, path });
+        app.wait(|e| matches!(e, Event::Notice { .. }).then_some(()))
+            .await;
+        let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(text.contains("<html"), name == "d.html");
+        assert!(text.contains("/one"));
+    }
 }

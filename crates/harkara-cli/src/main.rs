@@ -755,40 +755,8 @@ async fn load(a: LoadArgs) -> Result<bool, String> {
         folders: a.folder,
         data: data.unwrap_or_default(),
     };
-    // Users share connections but not cookies.
-    let new = || {
-        let mut s = Session::sharing(first.client.clone(), Default::default());
-        s.settings = first.settings.clone();
-        s.variables = first.variables.clone();
-        s.packages = first.packages.clone();
-        s
-    };
-    let r = run_load(&collection, &options, new).await?;
-    let mut table = format!(
-        "{} requests in {:.1} s, {:.1} requests/s\n\n{:<32} {:>9} {:>8} {:>9} {:>9} {:>9} {:>9} {:>9}  failed tests\n",
-        r.total.requests, r.elapsed.as_secs_f64(), r.per_second(),
-        "", "requests", "errors", "avg ms", "p50", "p90", "p95", "p99"
-    );
-    for s in r.items.iter().chain([&r.total]) {
-        let name: String = printable(&s.name).chars().take(32).collect();
-        let times = [
-            s.average(),
-            s.percentile(50.0),
-            s.percentile(90.0),
-            s.percentile(95.0),
-            s.percentile(99.0),
-        ];
-        table += &format!(
-            "{name:<32} {:>9} {:>7.1}%",
-            s.requests,
-            s.error_rate() * 100.0
-        );
-        for t in times {
-            table += &format!(" {t:>9.1}");
-        }
-        table += &format!("  {}\n", s.failed_tests);
-    }
-    print(&table)?;
+    let r = run_load(&collection, &options, || first.for_other_user()).await?;
+    print(&format!("{}\n\n{}", r.summary(), r.table()))?;
     let rate = r.total.error_rate() * 100.0;
     match a.max_error_rate {
         Some(max) if rate > max => {

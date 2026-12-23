@@ -4,14 +4,19 @@ use crate::connection::{self, ChannelCommand, ChannelData, ChannelEvent, MethodI
 use crate::document::{pretty_json, Document};
 use crate::folders::{self, Link, Side};
 use crate::graphql::{Schema, INTROSPECTION};
+use crate::tools::{self, Requests};
+pub use crate::tools::{Tool, ToolEvent};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
 use harkara_engine::{
     items, oauth2, run, send_item, Item, Packages, Registries, RunEvent, RunOptions, Sandbox,
     Session,
 };
-use harkara_formats::{encode_component, export_v21, import, is_disabled, parse_data, v3, Report};
+use harkara_formats::{
+    docs, encode_component, export_v21, import, is_disabled, parse_data, v3, Report,
+};
 use harkara_http::{Client, ClientCert, CookieJar, Response};
+use harkara_mock::Mock;
 use harkara_model::{Auth, Collection, Fields, Node};
 use harkara_protocols::Channel;
 use harkara_store::{
@@ -180,6 +185,16 @@ pub enum Command {
         environment: Option<String>,
     },
     /// Opens the settings that a collection or folder shares with its requests.
+    /// Runs until it ends or `Cancel` stops it.
+    StartTool {
+        tab: u64,
+        tool: Tool,
+    },
+    /// Writes HTML when the file is called so, and Markdown otherwise.
+    ExportDocs {
+        collection: String,
+        path: PathBuf,
+    },
     /// Asks a GraphQL server for its schema, with the auth and scripts of this request.
     GetSchema {
         tab: u64,
@@ -254,6 +269,11 @@ pub enum Command {
 
 #[derive(Debug, Clone)]
 pub enum Event {
+    /// News of a mock server, a capture or a load test.
+    Tool {
+        tab: u64,
+        event: ToolEvent,
+    },
     /// The answer to `GetSchema`.
     Schema {
         tab: u64,
@@ -440,6 +460,12 @@ enum Message {
     Token(Box<Login>),
     /// Something happened in the folder of a collection.
     Folder(String),
+    /// A tool ended, with what it captured.
+    Tool {
+        tab: u64,
+        result: Result<String, String>,
+        captured: Requests,
+    },
     Quit,
 }
 
@@ -551,6 +577,8 @@ struct Worker {
     idle: Vec<Session>,
     /// Starting one takes a moment, so the next one is always ready.
     spare: Sandbox,
+    /// The folder of the database.
+    data: PathBuf,
     packages: Packages,
     running: HashMap<u64, oneshot::Sender<()>>,
     channels: HashMap<
@@ -560,6 +588,14 @@ struct Worker {
             Variables,
         ),
     >,
+}
+
+struct PreparedRun {
+    collection: Collection,
+    /// The variables before scripts change them.
+    before: [Scope; 3],
+    session: Session,
+    secrets: Secrets,
 }
 
 struct Prepared {
@@ -603,6 +639,7 @@ impl Worker {
             logins: HashMap::new(),
             idle: vec![],
             spare: Session::warm_sandbox(),
+            data: path.parent().unwrap_or(Path::new("")).to_owned(),
             packages: Packages::new(&path.with_file_name("packages"), Registries::from_env()),
             running: HashMap::new(),
             channels: HashMap::new(),
@@ -646,6 +683,17 @@ impl Worker {
                 Message::User(command) => self.command(*command),
                 Message::Done(finished) => self.finish(*finished),
                 Message::Token(login) => self.finish_token(*login),
+                Message::Tool {
+                    tab,
+                    result,
+                    captured,
+                } => {
+                    self.running.remove(&tab);
+                    let stored = self.keep_captured(&captured);
+                    let event = ToolEvent::Done(result);
+                    self.emit(Event::Tool { tab, event });
+                    stored
+                }
                 Message::Folder(id) => {
                     self.sync_folder(&id, None);
                     Ok(())
@@ -963,6 +1011,23 @@ impl Worker {
                     });
                 }
             }
+            Command::StartTool { tab, tool } => {
+                if let Err(e) = self.start_tool(tab, tool) {
+                    let event = ToolEvent::Done(Err(e.to_string()));
+                    self.emit(Event::Tool { tab, event });
+                }
+            }
+            Command::ExportDocs { collection, path } => {
+                let collection = self.store.collection(&collection)?;
+                let is_html = path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("html"));
+                let text = match is_html {
+                    true => docs::html(&collection),
+                    false => docs::markdown(&collection),
+                };
+                self.write_file(&path, text.as_bytes())?;
+            }
             Command::GetSchema {
                 tab,
                 item_id,
@@ -1225,8 +1290,11 @@ impl Worker {
     }
 
     fn write(&self, path: &std::path::Path, value: &Value) -> Result<(), Failure> {
-        let text = serde_json::to_vec_pretty(value)?;
-        std::fs::write(path, text)
+        self.write_file(path, &serde_json::to_vec_pretty(value)?)
+    }
+
+    fn write_file(&self, path: &std::path::Path, content: &[u8]) -> Result<(), Failure> {
+        std::fs::write(path, content)
             .map_err(|e| format!("could not write {}: {e}", path.display()))?;
         self.notice(false, format!("Exported to {}", path.display()));
         Ok(())
@@ -1844,6 +1912,105 @@ impl Worker {
         Ok(())
     }
 
+    /// A collection, or one folder or request of it, with everything to run it.
+    fn prepare_run(
+        &mut self,
+        collection_id: &str,
+        item: Option<&str>,
+        environment: Option<&str>,
+    ) -> Result<PreparedRun, Failure> {
+        let mut collection = match item {
+            Some(id) => {
+                let content = self.store.item_with_contents(id)?;
+                self.store.context_of(id, &content)?
+            }
+            None => self.store.collection(collection_id)?,
+        };
+        let before = self.scopes(Some(collection_id), environment)?;
+        // The run reads variables from the collection, so local values go in there.
+        let values = before[1].to_values();
+        collection.fields.insert("variable".into(), values);
+        let mut session = self.session(Some(collection_id), &before)?;
+        let text = collection.to_value().to_string();
+        let secrets =
+            self.prepare_secrets(&mut session, Some(collection_id), environment, &text)?;
+        let requests = items(&collection, &[])?;
+        self.limit_access(&mut session, Some(collection_id), &requests)?;
+        Ok(PreparedRun {
+            collection,
+            before,
+            session,
+            secrets,
+        })
+    }
+
+    fn start_tool(&mut self, tab: u64, tool: Tool) -> Result<(), Failure> {
+        let events = self.events.clone();
+        let say: tools::Say = Arc::new(move |event| {
+            let _ = events.unbounded_send(Event::Tool { tab, event });
+        });
+        let captured = Requests::default();
+        let work = match tool {
+            Tool::Mock {
+                collection,
+                environment,
+                port,
+                delay_ms,
+            } => {
+                let scopes = self.scopes(Some(&collection), environment.as_deref())?;
+                let mut collection = self.store.collection(&collection)?;
+                let values = scopes[1].to_values();
+                collection.fields.insert("variable".into(), values);
+                let mut variables = Variables::default();
+                for (kind, scope) in SCOPES.into_iter().zip(scopes) {
+                    *variables.scope_mut(kind) = scope;
+                }
+                let delay = Duration::from_millis(delay_ms);
+                tools::mock(Mock::new(&collection, variables, delay), port, say)
+            }
+            Tool::Capture { port } => {
+                let settings = self.request_settings()?.connection();
+                let folder = self.data.join("ca");
+                tools::capture(folder, port, settings, captured.clone(), say)
+            }
+            Tool::Load {
+                collection,
+                item,
+                environment,
+                users,
+                seconds,
+                profile,
+                delay_ms,
+            } => {
+                let run = self.prepare_run(&collection, item.as_deref(), environment.as_deref())?;
+                let options = tools::load_options(users, seconds, profile, delay_ms);
+                tools::load(run.collection, options, run.session, say)
+            }
+        };
+        let (cancel, cancelled) = oneshot::channel();
+        self.running.insert(tab, cancel);
+        let messages = self.messages.clone();
+        self.runtime.spawn(async move {
+            let result = tokio::select! {
+                result = work => result,
+                Ok(()) = cancelled => Ok("Stopped".into()),
+            };
+            let _ = messages.send(Message::Tool {
+                tab,
+                result,
+                captured,
+            });
+        });
+        Ok(())
+    }
+
+    fn keep_captured(&mut self, requests: &Requests) -> Result<(), Failure> {
+        let Some(value) = tools::captured(requests) else {
+            return Ok(());
+        };
+        self.import(&value.to_string())
+    }
+
     fn start_run(
         &mut self,
         tab: u64,
@@ -1852,13 +2019,6 @@ impl Worker {
         environment: Option<String>,
         settings: RunSettings,
     ) -> Result<(), Failure> {
-        let mut collection = match &item {
-            Some(id) => {
-                let content = self.store.item_with_contents(id)?;
-                self.store.context_of(id, &content)?
-            }
-            None => self.store.collection(&collection_id)?,
-        };
         let options = RunOptions {
             iterations: settings.iterations,
             data: parse_data(&settings.data)?,
@@ -1866,20 +2026,12 @@ impl Worker {
             bail: settings.stop_on_failure,
             ..Default::default()
         };
-        let before = self.scopes(Some(&collection_id), environment.as_deref())?;
-        // The run reads variables from the collection, so local values go in there.
-        let values = before[1].to_values();
-        collection.fields.insert("variable".into(), values);
-        let mut session = self.session(Some(&collection_id), &before)?;
-        let text = collection.to_value().to_string();
-        let secrets = self.prepare_secrets(
-            &mut session,
-            Some(&collection_id),
-            environment.as_deref(),
-            &text,
-        )?;
-        let requests = items(&collection, &[])?;
-        self.limit_access(&mut session, Some(&collection_id), &requests)?;
+        let PreparedRun {
+            collection,
+            before,
+            mut session,
+            secrets,
+        } = self.prepare_run(&collection_id, item.as_deref(), environment.as_deref())?;
         let vault = session.variables.vault.clone();
         let (cancel, cancelled) = oneshot::channel();
         self.running.insert(tab, cancel);
