@@ -34,6 +34,7 @@ actions!(
         Search,
         ToggleConsole,
         CopyAsCurl,
+        ShowCode,
         Import,
         AcceptVariable,
         CloseVariables,

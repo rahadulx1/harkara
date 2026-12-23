@@ -11,16 +11,21 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
         checkbox::Checkbox,
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        input::{Editor, EditorState, Input, InputEvent, InputState, Textarea, TextareaState},
+        menu::{DropdownMenu, PopupMenuItem},
         ActiveTheme, Selectable, Sizable, WindowExt,
     },
     div,
     prelude::*,
-    px, uniform_list, App, Context, Entity, EventEmitter, Focusable, PathPromptOptions,
-    SharedString, Subscription, Window,
+    px, uniform_list, App, ClipboardItem, Context, Entity, EventEmitter, Focusable,
+    PathPromptOptions, SharedString, Subscription, Window,
 };
 use harkara_desk::{backend::Command, draft::Draft};
-use harkara_formats::Report;
+use harkara_formats::{
+    code::{generate, Language},
+    Report,
+};
+use harkara_model::Request;
 use harkara_store::{Kind, SearchHit};
 use serde_json::{json, Value};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
@@ -357,6 +362,72 @@ impl Harkara {
                 .w(px(560.))
                 .child(summary)
                 .child(div().h(px(280.)).child(list.size_full()))
+        });
+    }
+
+    /// Shows a request as source code in a language of choice.
+    pub(crate) fn open_code(
+        &mut self,
+        request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let language = Rc::new(Cell::new(self.language));
+        let editor = cx.new(|cx| EditorState::new(window, cx).line_number(true));
+        let request = Rc::new(request);
+        let app = cx.entity();
+        let show = {
+            let (editor, language) = (editor.clone(), language.clone());
+            Rc::new(move |new: Language, window: &mut Window, cx: &mut App| {
+                language.set(new);
+                app.update(cx, |app, _| app.language = new);
+                let code = generate(new, &request);
+                editor.update(cx, |e, cx| {
+                    e.set_highlighter(new.highlighter(), cx);
+                    e.set_value(code, window, cx);
+                });
+            })
+        };
+        let first = show.clone();
+        let start = self.language;
+        window.defer(cx, move |window, cx| first(start, window, cx));
+        window.open_dialog(cx, move |dialog, _, _| {
+            let current = language.get();
+            let label = Language::ALL.iter().find(|(l, _)| *l == current);
+            let show = show.clone();
+            let menu = Button::new("code-language")
+                .small()
+                .label(label.map_or("", |(_, name)| name))
+                .dropdown_caret(true)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for (language, name) in Language::ALL {
+                        let show = show.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(name)
+                                .on_click(move |_, window, cx| show(language, window, cx)),
+                        );
+                    }
+                    menu
+                });
+            let text = editor.clone();
+            let copy =
+                Button::new("copy-code")
+                    .small()
+                    .label("Copy")
+                    .on_click(move |_, window, cx| {
+                        let code = text.read(cx).value().to_string();
+                        cx.write_to_clipboard(ClipboardItem::new_string(code));
+                        window.push_notification("Copied", cx);
+                    });
+            dialog
+                .title(title("Request as code"))
+                .w(px(760.))
+                .child(div().flex().justify_between().child(menu).child(copy))
+                .child(
+                    div()
+                        .h(px(380.))
+                        .child(Editor::new(&editor).disabled(true).h_full()),
+                )
         });
     }
 

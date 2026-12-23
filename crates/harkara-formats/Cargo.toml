@@ -11,3 +11,9 @@ harkara-vars.workspace = true
 thiserror.workspace = true
 roxmltree = "0.21"
 serde-saphyr = "3"
+base64.workspace = true
+
+[dev-dependencies]
+echo-server = { path = "../../tests/echo-server" }
+tempfile = "3"
+tokio.workspace = true

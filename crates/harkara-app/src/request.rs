@@ -1,14 +1,15 @@
 //! A request tab: the builder on top and the response below.
 
 use crate::{
-    method_color,
+    action_button, method_color,
     response::ResponsePane,
     tab_button,
     table::{Table, TableEvent, TableKind},
-    AcceptVariable, CloseVariables, NextVariable, PreviousVariable,
+    AcceptVariable, CloseVariables, NextVariable, PreviousVariable, ShowCode,
 };
 use gpui_kit::{
     anchored,
+    assets::IconName,
     base::TestSupportExt,
     component::{
         button::{Button, ButtonVariants},
@@ -632,6 +633,11 @@ impl RequestTab {
 
     /// The request as a cURL command with variables filled in.
     pub fn to_curl(&self) -> String {
+        harkara_formats::curl::to_curl(&self.resolved())
+    }
+
+    /// The request with variables filled in.
+    pub fn resolved(&self) -> Request {
         let mut values = Variables::default();
         let scope = self.variables.borrow();
         let scope = scope
@@ -640,7 +646,7 @@ impl RequestTab {
             .collect();
         *values.scope_mut(ScopeKind::Environment) = Scope::from_object(scope);
         let request: Value = values.resolve_value(&self.draft.to_item()["request"]);
-        harkara_formats::curl::to_curl(&Request::from_value(&request))
+        Request::from_value(&request)
     }
 
     fn suggest(&mut self, input: &Entity<InputState>, cx: &mut Context<Self>) {
@@ -833,6 +839,10 @@ impl RequestTab {
                     .child(Input::new(&self.url).id("url").aria_label("Request URL")),
             )
             .child(send)
+            .child(
+                action_button("show-code", IconName::CodeXml, "Show as code")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowCode), cx)),
+            )
     }
 
     fn render_auth(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -6,7 +6,7 @@ use crate::{
     runner::{RunnerEvent, RunnerTab},
     table::{Table, TableEvent, TableKind},
     CloseTab, CopyAsCurl, Import, NewTab, NextTab, PreviousTab, SaveRequest, Search, SendRequest,
-    ToggleConsole,
+    ShowCode, ToggleConsole,
 };
 use futures_util::StreamExt;
 use gpui_kit::{
@@ -22,7 +22,8 @@ use gpui_kit::{
     div,
     prelude::*,
     px, uniform_list, Anchor, AnyElement, ClipboardItem, Context, Entity, FocusHandle, Role,
-    ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window,
+    ScrollHandle, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
+    Window,
 };
 use harkara_desk::{
     backend::{Backend, CollectionTree, Command, EnvironmentRow, Event, Ready},
@@ -74,6 +75,9 @@ struct ConsoleLine {
 }
 
 pub struct Harkara {
+    /// The language chosen last in the code view.
+    pub(crate) language: harkara_formats::code::Language,
+    tab_scroll: ScrollHandle,
     pub(crate) backend: Option<Backend>,
     ready: bool,
     pub(crate) collections: Vec<CollectionTree>,
@@ -147,6 +151,8 @@ impl Harkara {
             async {}
         });
         Self {
+            tab_scroll: ScrollHandle::new(),
+            language: harkara_formats::code::Language::Curl,
             backend: Some(backend),
             ready: false,
             collections: vec![],
@@ -405,7 +411,11 @@ impl Harkara {
         self.next_tab += 1;
         let tab = cx.new(|cx| RequestTab::new(item_id, draft, window, cx));
         let changes = cx.subscribe(&tab, move |this, tab, event, cx| match event {
-            RequestEvent::Changed => this.changed(cx),
+            RequestEvent::Changed => {
+                // The title follows the URL, so the tab may have grown.
+                this.tab_scroll.scroll_to_item(this.active);
+                this.changed(cx);
+            }
             RequestEvent::Send => {
                 let tab = tab.read(cx);
                 this.send(Command::Send {
@@ -571,6 +581,7 @@ impl Harkara {
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = index.min(self.tabs.len().saturating_sub(1));
+        self.tab_scroll.scroll_to_item(self.active);
         match self.active_request() {
             Some((_, request)) => request.update(cx, |t, cx| t.focus(window, cx)),
             None => self.focus.focus(window, cx),
@@ -661,6 +672,13 @@ impl Harkara {
                 self.changed(cx);
             }
             None => self.ask_where_to_save(id, request, window, cx),
+        }
+    }
+
+    fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, request)) = self.active_request() {
+            let request = request.read(cx).resolved();
+            self.open_code(request, window, cx);
         }
     }
 
@@ -844,6 +862,7 @@ impl Harkara {
                     .flex()
                     .h_full()
                     .overflow_x_scroll()
+                    .track_scroll(&self.tab_scroll)
                     .children(tabs),
             )
             .child(
@@ -1063,6 +1082,7 @@ impl Render for Harkara {
             .on_action(
                 cx.listener(|this, _: &CopyAsCurl, window, cx| this.copy_as_curl(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &ShowCode, window, cx| this.show_code(window, cx)))
             .child(self.render_top_bar(cx))
             .child(div().flex_1().min_h_0().child(middle))
             .child(self.render_bottom_bar(cx))

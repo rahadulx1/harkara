@@ -497,3 +497,41 @@ fn an_oauth_token_can_be_fetched_from_the_auth_tab(cx: &mut TestAppContext) {
         Some("Bearer at-client_credentials")
     );
 }
+
+#[gpui_kit::test]
+fn a_request_can_be_shown_as_code(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.fill("url", "http://h.test/x");
+    ui.click("show-code");
+    ui.click("code-language");
+    ui.click_label("Python (requests)");
+    ui.click("copy-code");
+    let text = ui
+        .act(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
+        .unwrap();
+    assert!(
+        text.contains("requests.request(\"GET\", \"http://h.test/x\")"),
+        "{text}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_active_tab_stays_in_view(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    for i in 0..15 {
+        ui.press("secondary-t");
+        ui.fill("url", &format!("http://long-host-name.test/{i}"));
+    }
+    ui.act(|_, _| ());
+    ui.act(|w, _| {
+        let tabs = w.find_all_by_role(gpui_kit::Role::Tab);
+        let hosts = tabs
+            .iter()
+            .filter(|t| t.label().is_some_and(|l| l.contains("long-host")));
+        let last = hosts.last().unwrap();
+        assert!(last.label().unwrap().contains("/14"), "{:?}", last.label());
+        assert!(last.bounds().right() <= w.find("new-tab").bounds().left() + gpui_kit::px(8.));
+    });
+}

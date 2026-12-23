@@ -1,5 +1,6 @@
 //! Import and export of collections, environments and cURL commands.
 
+pub mod code;
 pub mod curl;
 mod data;
 mod environment;
