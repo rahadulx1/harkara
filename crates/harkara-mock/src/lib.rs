@@ -1,5 +1,7 @@
 //! A local server that answers with the saved examples of a collection.
 
+pub mod capture;
+
 use harkara_model::{url::Url, Collection};
 use harkara_vars::{Scope, ScopeKind, Variables};
 use http_body_util::{BodyExt, Full, Limited};

@@ -404,3 +404,50 @@ async fn an_exported_environment_keeps_what_the_run_did_not_change() {
     );
     assert_eq!(e["values"][3]["key"], "b");
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn capture_writes_a_collection_when_it_is_stopped() {
+    use std::io::{BufRead, Read, Write};
+    let f = Fixture::new().await;
+    let (host, _log) = echo_server::start().await;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_harkara"))
+        .args([
+            "capture",
+            "out.json",
+            "--port",
+            "0",
+            "--ca-dir",
+            "ca",
+            "--host",
+            "127.0.0.1",
+        ])
+        .current_dir(f.dir.path())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let address = line.trim().rsplit("http://").next().unwrap().to_owned();
+    for name in ["127.0.0.1", "localhost"] {
+        let port = host.rsplit(':').next().unwrap();
+        let mut s = std::net::TcpStream::connect(&address).unwrap();
+        let request =
+            format!("GET http://{name}:{port}/a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        s.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+    let stop = std::process::Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status();
+    assert!(stop.unwrap().success());
+    assert!(child.wait().unwrap().success());
+    let saved = std::fs::read_to_string(f.dir.path().join("out.json")).unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    // The other host was passed on, but not recorded.
+    assert_eq!(saved["item"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["item"][0]["name"], "GET /a");
+}

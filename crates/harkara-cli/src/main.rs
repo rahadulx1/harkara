@@ -10,7 +10,10 @@ use harkara_engine::{
 };
 use harkara_formats::docs;
 use harkara_http::ClientCert;
-use harkara_mock::{Mock, Served};
+use harkara_mock::{
+    capture::{self, Authority, Captured},
+    Mock, Served,
+};
 use harkara_model::Collection;
 use harkara_vars::{Scope, ScopeKind};
 use report::Report;
@@ -18,7 +21,7 @@ use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use terminal::{console, printable, Terminal};
 
@@ -43,8 +46,28 @@ enum Command {
     Load(Box<LoadArgs>),
     /// Answer requests on this computer with the saved examples of a collection
     Mock(MockArgs),
+    /// Record the requests of other programs into a collection
+    Capture(CaptureArgs),
     /// Write documentation of a collection
     Docs(DocsArgs),
+}
+
+#[derive(Args)]
+struct CaptureArgs {
+    /// Collection file to write
+    output: PathBuf,
+    /// Port on 127.0.0.1. 0 picks a free one
+    #[arg(short, long, default_value_t = 5555)]
+    port: u16,
+    /// Record only requests to this host. Can be repeated
+    #[arg(long)]
+    host: Vec<String>,
+    /// Folder of the certificate authority for HTTPS, created when missing
+    #[arg(long, value_name = "FOLDER")]
+    ca_dir: Option<PathBuf>,
+    /// Do not check certificates of the real servers
+    #[arg(short = 'k', long)]
+    insecure: bool,
 }
 
 #[derive(Args)]
@@ -254,6 +277,7 @@ async fn main() -> ExitCode {
         Command::Run(a) => run_collection(*a).await,
         Command::Load(a) => load(*a).await,
         Command::Mock(a) => mock(a).await,
+        Command::Capture(a) => capture(a).await,
         Command::Docs(a) => docs(a),
     };
     match result {
@@ -552,6 +576,72 @@ async fn mock(a: MockArgs) -> Result<bool, String> {
         let _ = print(&(printable(&line).to_string() + "\n"));
     };
     harkara_mock::serve(listener, Arc::new(mock), Arc::new(log)).await;
+    Ok(true)
+}
+
+/// `ca` in the data folder of the user, unless `HARKARA_DATA` replaces that folder.
+fn authority_folder() -> Result<PathBuf, String> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let folder = match (var("HARKARA_DATA"), std::env::consts::OS) {
+        (Some(d), _) => Some(PathBuf::from(d)),
+        (None, "macos") => {
+            var("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/Harkara"))
+        }
+        (None, "windows") => var("APPDATA").map(|d| PathBuf::from(d).join("Harkara")),
+        _ => var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| var("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .map(|d| d.join("harkara")),
+    };
+    Ok(folder
+        .ok_or("use --ca-dir to choose a folder for the certificate")?
+        .join("ca"))
+}
+
+async fn capture(a: CaptureArgs) -> Result<bool, String> {
+    let folder = a.ca_dir.map_or_else(authority_folder, Ok)?;
+    let authority = Arc::new(Authority::open(&folder)?);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", a.port))
+        .await
+        .map_err(|e| format!("could not listen on port {}: {e}", a.port))?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    print(&format!(
+        "Capturing. Use this HTTP and HTTPS proxy in the other program: http://{address}\n"
+    ))?;
+    eprintln!(
+        "For HTTPS, that program must trust {}\nPress Ctrl+C to stop and write {}",
+        folder.join("ca.pem").display(),
+        a.output.display()
+    );
+    let requests = Arc::new(Mutex::new(vec![]));
+    let seen = requests.clone();
+    let log = move |c: Captured| {
+        let host = harkara_model::url::Url::parse(&c.url).to_wire(true).host;
+        if !a.host.is_empty() && !a.host.iter().any(|h| h.eq_ignore_ascii_case(&host)) {
+            return;
+        }
+        let status = c.status.map_or("no answer".into(), |s| s.to_string());
+        let line = format!("{} {} -> {status}", c.method, c.url);
+        let _ = print(&(printable(&line).to_string() + "\n"));
+        seen.lock().unwrap_or_else(|e| e.into_inner()).push(c);
+    };
+    let settings = harkara_http::Settings {
+        verify_tls: !a.insecure,
+        ..Default::default()
+    };
+    tokio::select! {
+        _ = capture::serve(listener, authority, settings, Arc::new(log)) => {}
+        r = tokio::signal::ctrl_c() => r.map_err(|e| e.to_string())?,
+    }
+    let requests = requests.lock().unwrap_or_else(|e| e.into_inner());
+    let collection = capture::collection("Captured requests", &requests);
+    let text = serde_json::to_string_pretty(&collection).map_err(|e| e.to_string())?;
+    write(&a.output, &text)?;
+    eprintln!(
+        "\nWrote {} requests to {}. They may contain passwords and cookies.",
+        requests.len(),
+        a.output.display()
+    );
     Ok(true)
 }
 

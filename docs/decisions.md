@@ -66,7 +66,9 @@ From a review of the whole code, not fixed yet:
 - Newman options that are missing: cookie jar files, `--export-collection`, `--verbose`, URLs as collection input.
 - `load` counts a missing response or a status of 400 or more as an error. Failed tests are counted separately.
 - `docs` hides values whose name looks like a credential, unless they are variables. It cannot recognize credentials in raw bodies or examples.
-- `mock` listens on 127.0.0.1 only.
+- `mock` and `capture` listen on 127.0.0.1 only.
+- `capture` creates its own certificate authority. Its key stays on the computer, readable by the user only. Harkara never installs the certificate; the user decides which program trusts it.
+- `capture` does not record WebSocket connections, and hands responses on only when they are complete, so endless event streams do not work through it. Bodies that are not text are left out of the collection.
 
 ## Import and code generation
 
