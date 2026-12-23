@@ -489,7 +489,9 @@ impl Draft {
     }
 
     pub fn is_changed(&self) -> bool {
-        self.to_item() != self.original
+        let item = self.to_item();
+        // A new draft has no original, and an empty item means nothing was typed.
+        item != self.original && !(self.original.is_null() && item == json!({}))
     }
 
     fn write_url(&self, url: &mut Value) {

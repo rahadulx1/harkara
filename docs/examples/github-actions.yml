@@ -1,0 +1,25 @@
+# Runs a collection on every push. Copy to .github/workflows/api-tests.yml in your project.
+# It builds the image from a Harkara checkout, because no image is published yet.
+name: API tests
+on: [push]
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: YOUR-ORGANIZATION/harkara
+          path: .harkara
+      - run: docker build -t harkara .harkara
+      - name: Run the collection
+        run: |
+          mkdir -p reports && chmod 777 reports
+          docker run --rm -v "$PWD:/work" harkara run tests/api.postman_collection.json \
+            -e tests/ci.postman_environment.json \
+            -r cli,junit --reporter-junit-export reports/api.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-test-report
+          path: reports

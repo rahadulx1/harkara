@@ -203,3 +203,11 @@ fn renaming_elsewhere_keeps_other_edits_unsaved() {
         (Some("newer"), Some("newer"))
     );
 }
+
+#[test]
+fn a_new_draft_is_unchanged_until_something_is_typed() {
+    let mut d = Draft::from_item(&Value::Null);
+    assert!(!d.is_changed());
+    d.set_url("h");
+    assert!(d.is_changed());
+}

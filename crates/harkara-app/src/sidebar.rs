@@ -140,13 +140,11 @@ impl Harkara {
                         .child(arrow(self.open.contains(&id)))
                         .child(Icon::new(IconName::Folder).xsmall().text_color(muted)),
                     false => {
-                        let mut method = item.method.clone();
-                        method.truncate(
-                            method
-                                .char_indices()
-                                .nth(5)
-                                .map_or(method.len(), |(i, _)| i),
-                        );
+                        let method = match item.method.as_str() {
+                            "DELETE" => "DEL".into(),
+                            "OPTIONS" => "OPT".into(),
+                            m => m.chars().take(5).collect::<String>(),
+                        };
                         base.child(
                             div()
                                 .w(px(40.))

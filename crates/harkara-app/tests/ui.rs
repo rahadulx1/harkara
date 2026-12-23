@@ -420,3 +420,34 @@ fn turning_off_certificate_checks_shows_a_warning(cx: &mut TestAppContext) {
     ui.click("verify-tls");
     ui.wait_for("Certificate checks are off");
 }
+
+#[gpui_kit::test]
+fn opening_a_request_replaces_an_untouched_tab(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(collection("h"));
+    ui.wait_for("POST Create order");
+    ui.click_label("POST Create order");
+    ui.until("the tab opens", |w, _| {
+        w.find("url").value() == Some("{{base}}/orders")
+    });
+    assert!(!ui.has("New request") && !ui.has("New request, unsaved"));
+}
+
+#[gpui_kit::test]
+fn notifications_do_not_cover_the_send_button(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(collection("h"));
+    ui.wait_for("Collection Shop");
+    // Lets the notification finish sliding in.
+    for _ in 0..20 {
+        ui.cx.executor().advance_clock(Duration::from_millis(50));
+        ui.act(|_, _| ());
+    }
+    ui.act(|w, _| {
+        let notes = w.find_all_by_role(gpui_kit::Role::Alert);
+        assert_eq!(notes.len(), 1);
+        assert!(!notes[0].bounds().intersects(&w.find("send").bounds()));
+    });
+}

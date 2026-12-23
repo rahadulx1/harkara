@@ -4,7 +4,8 @@ use gpui_kit::{prelude::*, px, size, TitlebarOptions, WindowBounds, WindowOption
 use harkara_app::{Harkara, Launch};
 
 fn main() {
-    gpui_kit::application().run(|cx| {
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    app.run(|cx| {
         gpui_kit::init(cx);
         harkara_app::init(cx);
         let options = WindowOptions {

@@ -20,7 +20,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, uniform_list, AnyElement, ClipboardItem, Context, Entity, FocusHandle, Role,
+    px, uniform_list, Anchor, AnyElement, ClipboardItem, Context, Entity, FocusHandle, Role,
     ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window,
 };
 use harkara_desk::{
@@ -307,6 +307,8 @@ impl Harkara {
             Some("dark") => Theme::change(ThemeMode::Dark, Some(window), cx),
             _ => Theme::sync_system_appearance(Some(window), cx),
         }
+        // The top right corner holds the Send button.
+        Theme::update(cx, |t| t.notification.placement = Anchor::BottomRight);
     }
 
     pub(crate) fn change_setting(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
@@ -761,7 +763,7 @@ impl Harkara {
             )
             .child(
                 div().px_1().flex().items_center().child(
-                    action_button("new-tab", IconName::Plus, "New request")
+                    action_button("new-tab", IconName::Plus, "New tab")
                         .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))),
                 ),
             )
