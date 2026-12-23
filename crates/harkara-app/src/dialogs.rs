@@ -15,7 +15,7 @@ use gpui_kit::{
         checkbox::Checkbox,
         input::{Editor, EditorState, Input, InputEvent, InputState, Textarea, TextareaState},
         menu::{DropdownMenu, PopupMenuItem},
-        ActiveTheme, Selectable, Sizable, WindowExt,
+        ActiveTheme, Disableable, Selectable, Sizable, WindowExt,
     },
     div,
     prelude::*,
@@ -430,6 +430,105 @@ impl Harkara {
                         .h(px(380.))
                         .child(Editor::new(&editor).disabled(true).h_full()),
                 )
+        });
+    }
+
+    pub(crate) fn open_cookies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send(Command::ListCookies);
+        let app = cx.entity();
+        let domain = cx.new(|cx| InputState::new(window, cx).placeholder("api.example.com"));
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder("name=value; Path=/"));
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let muted = cx.theme().muted_foreground;
+            let cookies = app.read(cx).cookies.clone();
+            let none = cookies.is_empty();
+            let rows = cookies.into_iter().enumerate().map(|(i, c)| {
+                let app = app.clone();
+                let label = format!("Remove {} of {}", c.name, c.domain);
+                let line =
+                    SharedString::from(format!("{}{} {}={}", c.domain, c.path, c.name, c.value));
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id(("cookie", i))
+                            .test_support()
+                            .aria_label(line.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(line),
+                    )
+                    .child(
+                        action_button(("cookie-remove", i), IconName::Trash, label).on_click(
+                            move |_, _, cx| {
+                                app.read(cx).send(Command::RemoveCookie {
+                                    domain: c.domain.clone(),
+                                    path: c.path.clone(),
+                                    name: c.name.clone(),
+                                });
+                            },
+                        ),
+                    )
+            });
+            let (adding, clearing) = (app.clone(), app.clone());
+            let (domain_input, text_input) = (domain.clone(), text.clone());
+            let add =
+                Button::new("cookie-add")
+                    .primary()
+                    .label("Save")
+                    .on_click(move |_, window, cx| {
+                        let domain = domain_input.read(cx).value().trim().to_owned();
+                        let cookie = text_input.read(cx).value().trim().to_owned();
+                        if domain.is_empty() || cookie.is_empty() {
+                            return;
+                        }
+                        adding.read(cx).send(Command::SetCookie { domain, cookie });
+                        text_input.update(cx, |s, cx| s.set_value("", window, cx));
+                    });
+            let clear = Button::new("clear-cookies")
+                .label("Remove all")
+                .disabled(none)
+                .on_click(move |_, _, cx| clearing.read(cx).send(Command::ClearCookies));
+            dialog.title(title("Cookies")).w(px(620.)).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(div().w(px(200.)).child(
+                                Input::new(&domain).id("cookie-domain").aria_label("Domain"),
+                            ))
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&text).id("cookie-text").aria_label("Cookie"),
+                                ),
+                            )
+                            .child(add),
+                    )
+                    .when(none, |d| {
+                        d.child(
+                            div()
+                                .text_sm()
+                                .text_color(muted)
+                                .child("There are no cookies."),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("cookie-list")
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .children(rows),
+                    )
+                    .child(div().flex().justify_end().child(clear)),
+            )
         });
     }
 

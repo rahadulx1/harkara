@@ -1052,3 +1052,85 @@ fn a_connection_setup_survives_a_restart() {
     };
     assert_eq!(Setup::from_value(&s.to_value()), s);
 }
+
+/// Answers every connection with this text.
+async fn canned(response: &'static str) -> std::net::SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.read(&mut [0; 4096]).await;
+            let _ = stream.write_all(response.as_bytes()).await;
+        }
+    });
+    address
+}
+
+#[tokio::test]
+async fn server_events_appear_in_the_console() {
+    let host = canned(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\nevent: tick\ndata: one\n\ndata: two\n\n",
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::Send {
+        tab: 3,
+        item_id: None,
+        item: json!({"request": format!("http://{host}/")}),
+        environment: None,
+    });
+    for expected in ["tick: one", "message: two"] {
+        let found = app
+            .wait(|e| match e {
+                Event::Log {
+                    tab: 3,
+                    level,
+                    text,
+                } if level == "event" => Some(text.clone()),
+                Event::Sent { .. } => Some("sent before the event".into()),
+                _ => None,
+            })
+            .await;
+        assert_eq!(found, expected);
+    }
+}
+
+#[tokio::test]
+async fn cookies_are_listed_set_and_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let list = |e: &Event| match e {
+        Event::Cookies(c) => {
+            let text = c
+                .iter()
+                .map(|c| format!("{}{} {}={}", c.domain, c.path, c.name, c.value));
+            Some(text.collect::<Vec<_>>())
+        }
+        _ => None,
+    };
+    let set = |domain: &str, cookie: &str| Command::SetCookie {
+        domain: domain.into(),
+        cookie: cookie.into(),
+    };
+    app.backend.send(set("a.test", "x=1; Path=/"));
+    assert_eq!(app.wait(list).await, ["a.test/ x=1"]);
+    app.backend.send(set("b.test", "y=2; Path=/p"));
+    assert_eq!(app.wait(list).await, ["a.test/ x=1", "b.test/p y=2"]);
+    // A cookie for another site is refused with a message, not dropped silently.
+    app.backend.send(set("a.test", "z=3; Domain=other.test"));
+    app.wait(|e| matches!(e, Event::Notice { error: true, .. }).then_some(()))
+        .await;
+    app.backend.send(Command::RemoveCookie {
+        domain: "a.test".into(),
+        path: "/".into(),
+        name: "x".into(),
+    });
+    assert_eq!(app.wait(list).await, ["b.test/p y=2"]);
+
+    drop(app);
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::ListCookies);
+    assert_eq!(app.wait(list).await, ["b.test/p y=2"]);
+}

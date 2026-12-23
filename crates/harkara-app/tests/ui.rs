@@ -774,3 +774,18 @@ fn a_visualizer_opens_by_itself(cx: &mut TestAppContext) {
         w.find_all_by_label("Page").is_empty()
     });
 }
+
+#[gpui_kit::test]
+fn cookies_can_be_added_and_removed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.click("cookies");
+    ui.fill("cookie-domain", "a.test");
+    ui.fill("cookie-text", "x=1; Path=/");
+    ui.click("cookie-add");
+    ui.wait_for("a.test/ x=1");
+    ui.click_label("Remove x of a.test");
+    ui.until("the cookie is gone", |w, _| {
+        w.find_all_by_label("a.test/ x=1").is_empty()
+    });
+}

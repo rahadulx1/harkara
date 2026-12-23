@@ -85,6 +85,8 @@ struct ConsoleLine {
 pub struct Harkara {
     /// Names of the secrets in the vault.
     pub(crate) secrets: Vec<String>,
+    /// As of when the cookie dialog opened or last changed them.
+    pub(crate) cookies: Vec<harkara_http::Cookie>,
     /// The language chosen last in the code view.
     pub(crate) language: harkara_formats::code::Language,
     tab_scroll: ScrollHandle,
@@ -186,6 +188,7 @@ impl Harkara {
         });
         Self {
             secrets: vec![],
+            cookies: vec![],
             tab_scroll: ScrollHandle::new(),
             language: harkara_formats::code::Language::Curl,
             backend: Some(backend),
@@ -311,6 +314,7 @@ impl Harkara {
                     window.push_notification("Allowed. Send it again", cx);
                 });
             }
+            Event::Cookies(cookies) => self.cookies = cookies,
             Event::Vault(names) => {
                 self.secrets = names;
                 self.ask_variables(cx);
@@ -1278,15 +1282,12 @@ impl Harkara {
                     .on_click(cx.listener(|this, _, window, cx| this.open_vault(window, cx))),
             )
             .child(
-                Button::new("clear-cookies")
+                Button::new("cookies")
                     .xsmall()
                     .ghost()
                     .icon(IconName::Cookie)
-                    .label("Clear cookies")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.send(Command::ClearCookies);
-                        window.push_notification("Cookies cleared", cx);
-                    })),
+                    .label("Cookies")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_cookies(window, cx))),
             )
     }
 

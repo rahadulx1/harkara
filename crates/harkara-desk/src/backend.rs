@@ -197,6 +197,18 @@ pub enum Command {
     },
     DeleteEnvironment(String),
     ClearHistory,
+    /// Answered with [`Event::Cookies`], as are the other commands about cookies.
+    ListCookies,
+    /// Stores the text of a `Set-Cookie` header.
+    SetCookie {
+        domain: String,
+        cookie: String,
+    },
+    RemoveCookie {
+        domain: String,
+        path: String,
+        name: String,
+    },
     ClearCookies,
     /// Window settings, stored as given. Known keys also configure requests.
     SaveSettings(Value),
@@ -258,6 +270,7 @@ pub enum Event {
         owner: String,
         files: Vec<String>,
     },
+    Cookies(Vec<harkara_http::Cookie>),
     /// Names of the secrets in the vault.
     Vault(Vec<String>),
     ParentOpened {
@@ -893,7 +906,17 @@ impl Worker {
             }
             Command::ClearCookies => {
                 self.cookies.clear();
-                self.store.set_setting("cookies", &self.cookies.to_json())?;
+                self.cookies_changed()?;
+            }
+            Command::ListCookies => self.show_cookies(),
+            Command::SetCookie { domain, cookie } => {
+                // `https`, so that cookies with `Secure` are accepted too.
+                self.cookies.set(&cookie, &format!("https://{domain}/"))?;
+                self.cookies_changed()?;
+            }
+            Command::RemoveCookie { domain, path, name } => {
+                self.cookies.remove(&domain, &path, &name);
+                self.cookies_changed()?;
             }
             Command::SetSecret { name, secret } => {
                 match secret {
@@ -1085,6 +1108,13 @@ impl Worker {
                 request: item,
                 ..Default::default()
             };
+            session.settings.on_event = Some(harkara_http::EventSink::new({
+                let (events, secrets) = (events.clone(), secrets.clone());
+                move |e| {
+                    let text = format!("{}: {}", e.event, e.data);
+                    log(&events, tab, "event".into(), &[text.into()], &secrets);
+                }
+            }));
             let started = std::time::Instant::now();
             let mut response = None;
             let mut emit = |event: RunEvent| match event {
@@ -1137,6 +1167,18 @@ impl Worker {
             })));
         });
         Ok(())
+    }
+
+    fn cookies_changed(&mut self) -> Result<(), Failure> {
+        self.store.set_setting("cookies", &self.cookies.to_json())?;
+        self.show_cookies();
+        Ok(())
+    }
+
+    fn show_cookies(&self) {
+        let mut all = self.cookies.all();
+        all.sort_by(|a, b| (&a.domain, &a.path, &a.name).cmp(&(&b.domain, &b.path, &b.name)));
+        self.emit(Event::Cookies(all));
     }
 
     fn save_tokens(&mut self) -> Result<(), Failure> {
@@ -1547,6 +1589,7 @@ impl Worker {
             }
             let mut session = done.session;
             session.variables = Default::default();
+            session.settings.on_event = None;
             self.idle.push(session);
         }
         saved?;

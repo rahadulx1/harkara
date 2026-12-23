@@ -24,9 +24,14 @@ impl CookieJar {
 
     /// Stores one `Set-Cookie` value. Cookies the URL may not set are ignored, as in a browser.
     pub fn store(&self, set_cookie: &str, url: &str) {
-        if let Ok(url) = Url::parse(url) {
-            let _ = self.lock().parse(set_cookie, &url);
-        }
+        let _ = self.set(set_cookie, url);
+    }
+
+    /// Like [`Self::store`], but says why a cookie was refused.
+    pub fn set(&self, set_cookie: &str, url: &str) -> Result<(), String> {
+        let url = Url::parse(url).map_err(|e| e.to_string())?;
+        let stored = self.lock().parse(set_cookie, &url);
+        stored.map(|_| ()).map_err(|e| e.to_string())
     }
 
     pub fn for_url(&self, url: &str) -> Vec<Cookie> {
