@@ -88,6 +88,22 @@ impl<'a> Ui<'a> {
         });
     }
 
+    fn drag(&mut self, from: &str, to: &str) {
+        let held = Some(MouseButton::Left);
+        let at = |w: &Window, label: &str| w.find_by_label(label).bounds().center();
+        self.act(|w, cx| {
+            let from = at(w, from);
+            w.pointer_move(from, None, cx);
+            w.pointer_down(from, MouseButton::Left, cx);
+            w.pointer_move(from + gpui_kit::point(px(6.), px(6.)), held, cx);
+        });
+        self.act(|w, cx| {
+            let to = at(w, to);
+            w.pointer_move(to, held, cx);
+            w.pointer_up(to, MouseButton::Left, cx);
+        });
+    }
+
     fn click_label(&mut self, label: &str) {
         self.mouse(label, MouseButton::Left);
     }
@@ -905,4 +921,60 @@ fn the_http_version_is_chosen_in_the_settings(cx: &mut TestAppContext) {
     // The test server only speaks plain HTTP, so the choice shows in the message.
     ui.wait_for("Could not send the request: HTTP/3 error: it needs an https address");
     assert!(log.lock().unwrap().is_empty());
+}
+
+#[gpui_kit::test]
+fn requests_and_tabs_are_dragged(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let request = |n: &str| json!({"name": n, "request": {"method": "GET", "url": n}});
+    ui.import(json!({"info": {"name": "C", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "item": [request("A"), request("B"), request("D"), {"name": "F", "item": [request("E")]}]}));
+    ui.wait_for("GET D");
+    let top = |w: &Window, label: &str| w.try_find_by_label(label).map(|f| f.bounds().origin);
+    let above = move |w: &Window, a: &str, b: &str| match (top(w, a), top(w, b)) {
+        (Some(a), Some(b)) => a.y < b.y,
+        _ => false,
+    };
+    // Down goes below the target, and up goes above it.
+    ui.drag("GET A", "GET B");
+    ui.until("A is below B", |w, _| above(w, "GET B", "GET A"));
+    ui.drag("GET D", "GET B");
+    ui.until("D is above B", |w, _| above(w, "GET D", "GET B"));
+    // Into the closed folder, and out again.
+    ui.drag("GET A", "Folder F");
+    ui.until("A is hidden", |w, _| w.try_find_by_label("GET A").is_none());
+    ui.click_label("Folder F");
+    ui.wait_for("GET A");
+    ui.drag("GET A", "Collection C");
+    ui.until("A is last", |w, _| above(w, "GET E", "GET A"));
+
+    ui.click_label("GET D");
+    ui.click_label("GET B");
+    let left = move |w: &Window, a: &str, b: &str| match (top(w, a), top(w, b)) {
+        (Some(a), Some(b)) => a.x < b.x,
+        _ => false,
+    };
+    ui.until("both are open", |w, _| left(w, "D", "B"));
+    ui.drag("B", "D");
+    ui.until("the tabs changed places", |w, _| left(w, "B", "D"));
+}
+
+#[gpui_kit::test]
+fn the_response_can_be_beside_the_request(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let hint = "Send the request to see the response";
+    let place = |ui: &mut Ui| ui.act(|w, _| w.find("response").bounds().origin);
+    ui.wait_for(hint);
+    let before = place(&mut ui);
+    ui.click("settings");
+    ui.wait_for("Response beside the request");
+    ui.click("side-by-side");
+    ui.press("escape");
+    let mut after = before;
+    ui.until("it moves", |w, _| {
+        after = w.find("response").bounds().origin;
+        after.x > before.x && after.y < before.y
+    });
 }

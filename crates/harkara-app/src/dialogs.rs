@@ -780,6 +780,19 @@ impl Harkara {
                         app.update(cx, |a, cx| a.change_setting(key, on.into(), cx));
                     })
             };
+            let layout = {
+                let app = app.clone();
+                Checkbox::new("side-by-side")
+                    .label("Response beside the request")
+                    .checked(settings["sideBySide"] == true)
+                    .on_click(move |on: &bool, window, cx| {
+                        let on = *on;
+                        app.update(cx, |a, cx| {
+                            a.change_setting("sideBySide", on.into(), cx);
+                            a.apply_theme(window, cx);
+                        });
+                    })
+            };
             let theme = settings["theme"].as_str().unwrap_or("system").to_owned();
             let themes = [("system", "System"), ("light", "Light"), ("dark", "Dark")].map(
                 |(value, label)| {
@@ -866,6 +879,7 @@ impl Harkara {
                         "followRedirects",
                         "Follow redirects",
                     ))
+                    .child(layout)
                     .child(
                         div()
                             .flex()

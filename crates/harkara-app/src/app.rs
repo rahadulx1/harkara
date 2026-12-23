@@ -6,10 +6,11 @@ use crate::{
     method_color,
     request::{Parent, RequestEvent, RequestTab},
     runner::{RunnerEvent, RunnerTab},
+    sidebar::DragLabel,
     table::{Table, TableEvent, TableKind},
     tool::{ToolKind, ToolTab, ToolTabEvent},
     CloseTab, CopyAsCurl, Import, NewTab, NextTab, PreviousTab, SaveRequest, Search, SendRequest,
-    ShowCode, ToggleConsole,
+    ShowCode, SideBySide, ToggleConsole,
 };
 use futures_util::StreamExt;
 use gpui_kit::{
@@ -54,6 +55,9 @@ pub(crate) enum Side {
     Environments,
     History,
 }
+
+/// The id and title of a tab on its way to another place.
+struct DraggedTab(u64, SharedString);
 
 pub(crate) enum Content {
     Request(Entity<RequestTab>),
@@ -479,6 +483,7 @@ impl Harkara {
             _ => Theme::sync_system_appearance(Some(window), cx),
         }
         // The top right corner holds the Send button.
+        cx.set_global(SideBySide(self.settings["sideBySide"] == true));
         Theme::update(cx, |t| t.notification.placement = Anchor::BottomRight);
     }
 
@@ -1116,6 +1121,7 @@ impl Harkara {
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let over = theme.drop_target;
         let tabs: Vec<_> = self
             .tabs
             .iter()
@@ -1181,7 +1187,7 @@ impl Harkara {
                             .text_color(method_color(&method, cx))
                             .child(method),
                     )
-                    .child(div().truncate().child(title))
+                    .child(div().truncate().child(title.clone()))
                     .when(changed, |d| {
                         d.child(
                             div()
@@ -1202,6 +1208,19 @@ impl Harkara {
                                 this.close(index, window, cx);
                             })),
                     )
+                    .on_drag(DraggedTab(tab.id, title.into()), |tab, _, _, cx| {
+                        let title = tab.1.clone();
+                        cx.new(|_| DragLabel(title))
+                    })
+                    .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(over))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                        if let Some(from) = this.tabs.iter().position(|t| t.id == dragged.0) {
+                            let tab = this.tabs.remove(from);
+                            this.tabs.insert(index, tab);
+                            this.activate(index, window, cx);
+                            this.changed(cx);
+                        }
+                    }))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.activate(index, window, cx)),
                     )

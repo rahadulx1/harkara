@@ -101,6 +101,11 @@ pub fn database_path() -> PathBuf {
     folder.join("harkara.db")
 }
 
+/// Whether responses are beside their requests instead of below.
+pub(crate) struct SideBySide(pub bool);
+
+impl gpui_kit::Global for SideBySide {}
+
 pub(crate) fn method_color(method: &str, cx: &App) -> Hsla {
     let theme = cx.theme();
     match method {

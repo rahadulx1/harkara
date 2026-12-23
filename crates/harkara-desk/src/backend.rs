@@ -93,6 +93,16 @@ impl Secrets {
     }
 }
 
+/// Where a request or folder goes, with the id of its new neighbor or place.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MoveTo {
+    Before(String),
+    After(String),
+    /// To its end.
+    Folder(String),
+    Collection(String),
+}
+
 #[derive(Debug, Clone)]
 pub enum Command {
     /// Text of a file in any supported format.
@@ -140,7 +150,7 @@ pub enum Command {
     Delete(String),
     Move {
         id: String,
-        before: String,
+        to: MoveTo,
     },
     RenameCollection {
         id: String,
@@ -977,8 +987,14 @@ impl Worker {
                 self.store.delete_item(&id)?;
                 self.show_collections()?;
             }
-            Command::Move { id, before } => {
-                self.store.move_item(&id, Place::Before(&before))?;
+            Command::Move { id, to } => {
+                let place = match &to {
+                    MoveTo::Before(other) => Place::Before(other),
+                    MoveTo::After(other) => Place::After(other),
+                    MoveTo::Folder(folder) => Place::EndOfFolder(folder),
+                    MoveTo::Collection(collection) => Place::EndOfCollection(collection),
+                };
+                self.store.move_item(&id, place)?;
                 self.show_collections()?;
             }
             Command::RenameCollection { id, name } => {

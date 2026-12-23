@@ -21,13 +21,40 @@ use gpui_kit::{
 };
 use harkara_desk::{
     assist::{visible_rows, SideRow},
-    backend::Command,
+    backend::{Command, MoveTo},
     draft::Draft,
 };
 use harkara_store::Kind;
 use serde_json::json;
 
 type Action = Box<dyn Fn(&mut Harkara, &mut Window, &mut Context<Harkara>)>;
+
+/// A request or folder on its way to another place.
+#[derive(Clone)]
+struct DraggedItem {
+    id: String,
+    name: SharedString,
+    /// Its collection and row, as at the start.
+    at: (usize, usize),
+}
+
+/// Follows the pointer.
+pub(crate) struct DragLabel(pub SharedString);
+
+impl Render for DragLabel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_2()
+            .py_1()
+            .rounded(theme.radius)
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .text_sm()
+            .child(self.0.clone())
+    }
+}
 
 /// Adds a menu entry that acts on the window.
 fn entry(
@@ -92,6 +119,7 @@ impl Harkara {
                     .as_ref()
                     .map(|f| SharedString::from(f.display().to_string()));
                 let toggled = id.clone();
+                let (target, over) = (id.clone(), cx.theme().drop_target);
                 row(("side", index), format!("Collection {name}"), 0, cx)
                     .test_support()
                     .child(arrow(!self.closed.contains(&id)))
@@ -101,6 +129,13 @@ impl Harkara {
                             .id(("side-folder", index))
                             .child(Icon::new(IconName::Folder).xsmall().text_color(muted))
                             .tooltip(move |window, cx| Tooltip::new(place.clone()).build(window, cx))
+                    }))
+                    .drag_over::<DraggedItem>(move |s, _, _, _| s.bg(over))
+                    .on_drop(cx.listener(move |this, item: &DraggedItem, _, _| {
+                        this.send(Command::Move {
+                            id: item.id.clone(),
+                            to: MoveTo::Collection(target.clone()),
+                        });
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggled, true, cx)))
                     .context_menu(move |menu, _, _| {
@@ -204,7 +239,32 @@ impl Harkara {
                         )
                     }
                 };
+                let dragged = DraggedItem {
+                    id: id.clone(),
+                    name: name.clone().into(),
+                    at: (c, i),
+                };
+                let (target, over) = (id.clone(), cx.theme().drop_target);
                 base.child(div().truncate().child(name.clone()))
+                    .on_drag(dragged, |item, _, _, cx| {
+                        let name = item.name.clone();
+                        cx.new(|_| DragLabel(name))
+                    })
+                    .drag_over::<DraggedItem>(move |s, _, _, _| s.bg(over))
+                    .on_drop(cx.listener(move |this, item: &DraggedItem, _, _| {
+                        let to = target.clone();
+                        if item.id == to {
+                            return;
+                        }
+                        this.send(Command::Move {
+                            id: item.id.clone(),
+                            to: match (is_folder, item.at < (c, i) && item.at.0 == c) {
+                                (true, _) => MoveTo::Folder(to),
+                                (_, true) => MoveTo::After(to),
+                                _ => MoveTo::Before(to),
+                            },
+                        });
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| match is_folder {
                         true => this.toggle(&clicked, false, cx),
                         false => this.send(Command::Open(clicked.clone())),

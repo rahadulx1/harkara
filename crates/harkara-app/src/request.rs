@@ -7,7 +7,7 @@ use crate::{
     response::ResponsePane,
     tab_button,
     table::{Table, TableEvent, TableKind},
-    AcceptVariable, CloseVariables, NextVariable, PreviousVariable, ShowCode,
+    AcceptVariable, CloseVariables, NextVariable, PreviousVariable, ShowCode, SideBySide,
 };
 use gpui_kit::{
     anchored,
@@ -20,7 +20,7 @@ use gpui_kit::{
             CompletionProvider, Editor, EditorState, Input, InputEvent, InputState, Rope, RopeExt,
         },
         menu::{DropdownMenu, PopupMenuItem},
-        resizable::{resizable_panel, v_resizable},
+        resizable::{h_resizable, resizable_panel, v_resizable},
         ActiveTheme, Disableable, Selectable, Sizable, WindowExt,
     },
     deferred, div, point,
@@ -1594,11 +1594,22 @@ impl Render for RequestTab {
             }))
             .map(|d| match is_parent {
                 true => d.child(builder),
-                false => d.child(
-                    v_resizable("request-split")
-                        .child(resizable_panel().size(px(340.)).child(builder))
-                        .child(resizable_panel().child(self.response.clone())),
-                ),
+                false => {
+                    let response = div()
+                        .id("response")
+                        .test_support()
+                        .size_full()
+                        .child(self.response.clone());
+                    let (split, size) = match cx.try_global::<SideBySide>() {
+                        Some(SideBySide(true)) => (h_resizable("request-split-side"), px(560.)),
+                        _ => (v_resizable("request-split"), px(340.)),
+                    };
+                    d.child(
+                        split
+                            .child(resizable_panel().size(size).child(builder))
+                            .child(resizable_panel().child(response)),
+                    )
+                }
             })
             .children(self.render_choice(cx))
     }
