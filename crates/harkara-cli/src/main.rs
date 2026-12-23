@@ -597,7 +597,29 @@ fn variables_file(source: Option<&Path>, scope: &str, values: Value) -> Result<S
     let id = original["id"]
         .as_str()
         .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
-    let name = original["name"].as_str().unwrap_or(scope);
-    let file = json!({"id": id, "name": name, "values": values, "_postman_variable_scope": scope});
+    let name = original["name"].as_str().unwrap_or(scope).to_owned();
+    // Keep types, descriptions and variables that are switched off.
+    let old = original["values"].as_array().cloned().unwrap_or_default();
+    let is_on = |v: &Value| v["enabled"] != false && v["disabled"] != true;
+    let mut new = values.as_array().cloned().unwrap_or_default();
+    let mut merged = vec![];
+    for mut entry in old {
+        if is_on(&entry) {
+            let Some(at) = new.iter().position(|v| v["key"] == entry["key"]) else {
+                continue;
+            };
+            entry["value"] = new.remove(at)["value"].take();
+        }
+        merged.push(entry);
+    }
+    merged.append(&mut new);
+    let mut file = match original {
+        Value::Object(m) => Value::Object(m),
+        _ => json!({}),
+    };
+    file["id"] = id.into();
+    file["name"] = name.into();
+    file["values"] = merged.into();
+    file["_postman_variable_scope"] = scope.into();
     serde_json::to_string_pretty(&file).map_err(|e| e.to_string())
 }

@@ -123,3 +123,31 @@ fn generated_command_parses_back_to_the_same_request() {
     let r = parse(src).unwrap();
     assert_eq!(parse(&to_curl(&r)).unwrap(), r);
 }
+
+#[test]
+fn option_values_are_not_taken_for_the_url() {
+    for command in [
+        "curl --proto '=https' --tlsv1.2 -sSf https://h/x",
+        "curl --doh-url https://dns/ --proxy-header 'A: b' --url-query a=1 --expect100-timeout 5 https://h/x",
+    ] {
+        let r = harkara_formats::curl::parse(command).unwrap();
+        assert!(r.url.to_string().starts_with("https://h/x"), "{command}: {}", r.url);
+    }
+}
+
+#[test]
+fn auth_is_written_or_mentioned() {
+    let to = |auth: serde_json::Value| {
+        let r = serde_json::json!({"url": "https://h/x", "method": "GET", "auth": auth});
+        harkara_formats::curl::to_curl(&harkara_model::Request::from_value(&r))
+    };
+    let key = |place: &str| serde_json::json!({"type": "apikey", "apikey": [{"key": "key", "value": "K"}, {"key": "value", "value": "v"}, {"key": "in", "value": place}]});
+    assert!(to(key("header")).contains("--header 'K: v'"));
+    assert!(to(key("query")).contains("https://h/x?K=v"));
+    assert!(to(
+        serde_json::json!({"type": "oauth2", "oauth2": [{"key": "accessToken", "value": "T"}]})
+    )
+    .contains("'Authorization: Bearer T'"));
+    assert!(to(serde_json::json!({"type": "awsv4", "awsv4": []}))
+        .ends_with("\n# This code does not include the awsv4 auth of the request."));
+}

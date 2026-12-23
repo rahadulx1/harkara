@@ -2,7 +2,11 @@
 
 use crate::curl::{encode_component, to_curl};
 use base64::{prelude::BASE64_STANDARD, Engine};
-use harkara_model::{graphql_body, url::Param, BodyMode, FormPart, Request};
+use harkara_model::{
+    graphql_body,
+    url::{Param, Url},
+    Auth, BodyMode, FormPart, Request,
+};
 use std::fmt::Write;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +70,41 @@ struct Plan {
     note: Option<String>,
 }
 
+/// Adds auth that is only a header or a parameter. Returns a note about auth that needs more.
+pub(crate) fn authorize(
+    a: &Auth,
+    url: &mut Url,
+    headers: &mut Vec<(String, String)>,
+) -> Option<String> {
+    let mut authorize = |value: String| {
+        headers.retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
+        headers.push(("Authorization".into(), value));
+    };
+    match a.kind.as_str() {
+        "noauth" => {}
+        "basic" => {
+            let pair = format!("{}:{}", a.get("username"), a.get("password"));
+            authorize(format!("Basic {}", BASE64_STANDARD.encode(pair)));
+        }
+        "bearer" => authorize(format!("Bearer {}", a.get("token"))),
+        "oauth2" if !a.get("accessToken").is_empty() => {
+            authorize(format!("Bearer {}", a.get("accessToken")));
+        }
+        "apikey" if a.get("in") == "query" => {
+            url.query.push(Param::new(a.get("key"), a.get("value")));
+        }
+        "apikey" => headers.push((a.get("key"), a.get("value"))),
+        other => {
+            // The name comes from the collection and goes into a comment.
+            let name: String = other.chars().filter(char::is_ascii_alphanumeric).collect();
+            return Some(format!(
+                "This code does not include the {name} auth of the request."
+            ));
+        }
+    }
+    None
+}
+
 fn plan(r: &Request) -> Plan {
     let mut url = r.url.clone();
     let mut headers: Vec<(String, String)> = r
@@ -74,35 +113,8 @@ fn plan(r: &Request) -> Plan {
         .filter(|h| !h.disabled && !h.key.is_empty())
         .map(|h| (h.key.clone(), h.value.clone()))
         .collect();
-    let mut note = None;
-    if let Some(a) = &r.auth {
-        let mut authorize = |value: String| {
-            headers.retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
-            headers.push(("Authorization".into(), value));
-        };
-        match a.kind.as_str() {
-            "noauth" => {}
-            "basic" => {
-                let pair = format!("{}:{}", a.get("username"), a.get("password"));
-                authorize(format!("Basic {}", BASE64_STANDARD.encode(pair)));
-            }
-            "bearer" => authorize(format!("Bearer {}", a.get("token"))),
-            "oauth2" if !a.get("accessToken").is_empty() => {
-                authorize(format!("Bearer {}", a.get("accessToken")));
-            }
-            "apikey" if a.get("in") == "query" => {
-                url.query.push(Param::new(a.get("key"), a.get("value")));
-            }
-            "apikey" => headers.push((a.get("key"), a.get("value"))),
-            other => {
-                // The name comes from the collection and goes into a comment.
-                let name: String = other.chars().filter(char::is_ascii_alphanumeric).collect();
-                note = Some(format!(
-                    "This code does not include the {name} auth of the request."
-                ));
-            }
-        }
-    }
+    let note = r.auth.as_ref();
+    let note = note.and_then(|a| authorize(a, &mut url, &mut headers));
     let mut kind = None;
     let content = match r.body.as_ref().map(|b| (&b.mode, b.language.as_deref())) {
         Some((BodyMode::Raw(text), language)) => {

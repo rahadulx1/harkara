@@ -4,7 +4,7 @@ use crate::document::{pretty_json, Document};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
 use harkara_engine::{items, oauth2, run, send_item, Item, RunEvent, RunOptions, Session};
-use harkara_formats::{encode_component, export_v21, import, parse_data, Report};
+use harkara_formats::{encode_component, export_v21, import, is_disabled, parse_data, Report};
 use harkara_http::{Client, ClientCert, CookieJar, Response};
 use harkara_model::{Auth, Collection, Fields, Node};
 use harkara_store::{
@@ -147,6 +147,8 @@ pub enum Command {
         item: Value,
         /// Only used for collections, because folders have none.
         variables: Vec<EnvironmentRow>,
+        /// The variables before these edits.
+        loaded: Vec<EnvironmentRow>,
     },
     /// Runs a collection, or one folder or request of it.
     Run {
@@ -172,6 +174,8 @@ pub enum Command {
         id: String,
         name: String,
         rows: Vec<EnvironmentRow>,
+        /// The rows before these edits. Whatever else changed since is kept.
+        loaded: Vec<EnvironmentRow>,
     },
     DeleteEnvironment(String),
     ClearHistory,
@@ -220,6 +224,16 @@ pub enum Event {
     Variables {
         tab: u64,
         variables: Vec<Variable>,
+        inherited: Inherited,
+    },
+    /// Scripts changed the variables of an environment or a collection.
+    RowsChanged {
+        owner: String,
+        rows: Vec<EnvironmentRow>,
+    },
+    Saved {
+        item_id: String,
+        item: Value,
     },
     /// A request wants to send files that the user has not approved for this owner.
     AskFiles {
@@ -295,6 +309,13 @@ pub struct Variable {
     pub value: String,
     pub scope: &'static str,
     pub secret: bool,
+}
+
+/// What a request gets from its folders and collection.
+#[derive(Debug, Clone, Default)]
+pub struct Inherited {
+    pub auth: Option<Auth>,
+    pub behavior: Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -544,6 +565,7 @@ impl Worker {
             Command::Save { item_id, item } => {
                 self.store.set_item(&item_id, &item)?;
                 self.show_collections()?;
+                self.emit(Event::Saved { item_id, item });
             }
             Command::Add {
                 collection,
@@ -647,7 +669,8 @@ impl Worker {
                 folder,
                 item,
                 variables,
-            } => self.save_parent(&collection, folder.as_deref(), &item, &variables)?,
+                loaded,
+            } => self.save_parent(&collection, folder.as_deref(), &item, &variables, &loaded)?,
             Command::GetToken {
                 tab,
                 item_id,
@@ -733,7 +756,23 @@ impl Worker {
                         secret: true,
                     });
                 }
-                self.emit(Event::Variables { tab, variables });
+                // What an empty request in this place would get.
+                let inherited = match &item_id {
+                    Some(id) => {
+                        let empty = json!({"name": "", "request": {}});
+                        items(&self.store.context_of(id, &empty)?, &[])?.pop()
+                    }
+                    None => None,
+                };
+                let inherited = inherited.map(|i| Inherited {
+                    auth: i.auth,
+                    behavior: i.behavior,
+                });
+                self.emit(Event::Variables {
+                    tab,
+                    variables,
+                    inherited: inherited.unwrap_or_default(),
+                });
             }
             Command::SaveTabs(tabs) => self.store.save_tabs(&self.workspace, &tabs)?,
             Command::AddEnvironment(name) => {
@@ -750,8 +789,13 @@ impl Worker {
                     id,
                 });
             }
-            Command::SaveEnvironment { id, name, rows } => {
-                self.save_environment(&id, &name, &rows)?;
+            Command::SaveEnvironment {
+                id,
+                name,
+                rows,
+                loaded,
+            } => {
+                self.save_environment(&id, &name, &rows, &loaded)?;
                 self.show_environments()?;
             }
             Command::DeleteEnvironment(id) => {
@@ -819,11 +863,13 @@ impl Worker {
         id: &str,
         name: &str,
         rows: &[EnvironmentRow],
+        loaded: &[EnvironmentRow],
     ) -> Result<(), Failure> {
         let mut file = self.store.environment(id)?.to_value();
         let old = file["values"].take();
         file["name"] = name.into();
-        let (values, local) = merge_rows(&old, rows, false);
+        let current = variable_rows(&old, self.store.environment_local(id)?);
+        let (values, local) = merge_rows(&old, &combine(&current, loaded, rows), false);
         file["values"] = values.into();
         self.store.set_environment(id, &file)?;
         self.store.set_local_values(id, &Value::Object(local))?;
@@ -844,6 +890,7 @@ impl Worker {
         folder: Option<&str>,
         item: &Value,
         variables: &[EnvironmentRow],
+        loaded: &[EnvironmentRow],
     ) -> Result<(), Failure> {
         let Value::Object(mut fields) = self.parent(collection, folder)? else {
             return Err("the collection is damaged".into());
@@ -861,7 +908,8 @@ impl Worker {
             return Ok(self.store.set_item(id, &fields.into())?);
         }
         let old = fields.get("variable").cloned().unwrap_or_default();
-        let (values, local) = merge_rows(&old, variables, true);
+        let current = variable_rows(&old, self.store.collection_local(collection)?);
+        let (values, local) = merge_rows(&old, &combine(&current, loaded, variables), true);
         if values.is_empty() {
             fields.shift_remove("variable");
         } else {
@@ -887,7 +935,9 @@ impl Worker {
                 let fields = self.store.collection_fields(id)?;
                 let values = fields.get("variable").cloned().unwrap_or_default();
                 let mut scope = Scope::from_values(&values);
-                apply_local(&mut scope, self.store.collection_local(id)?);
+                let mut local = self.store.collection_local(id)?;
+                local.retain(|k, _| !is_disabled(&values, k));
+                apply_local(&mut scope, local);
                 scope
             }
             None => Scope::default(),
@@ -1343,13 +1393,25 @@ impl Worker {
         {
             let mut local = self.store.environment_local(id)?;
             local.extend(environment);
-            self.store.set_local_values(id, &Value::Object(local))?;
+            self.store
+                .set_local_values(id, &Value::Object(local.clone()))?;
+            let file = self.store.environment(id)?.to_value();
+            self.emit(Event::RowsChanged {
+                owner: id.clone(),
+                rows: variable_rows(&file["values"], local),
+            });
         }
         let collection = change(1);
         if let Some(id) = done.collection.as_ref().filter(|_| !collection.is_empty()) {
             let mut local = self.store.collection_local(id)?;
             local.extend(collection);
             self.store.set_collection_local(id, &local)?;
+            let fields = self.store.collection_fields(id)?;
+            let shared = fields.get("variable").cloned().unwrap_or_default();
+            self.emit(Event::RowsChanged {
+                owner: id.clone(),
+                rows: variable_rows(&shared, local),
+            });
         }
         let globals = change(2);
         if !globals.is_empty() {
@@ -1467,6 +1529,59 @@ fn merge_rows(old: &Value, rows: &[EnvironmentRow], collection: bool) -> (Vec<Va
         values.push(v);
     }
     (values, local)
+}
+
+/// Applies the edits that led from `loaded` to `edited` to the rows as they are now. Scripts may
+/// have changed them while an editor was open.
+pub fn combine(
+    current: &[EnvironmentRow],
+    loaded: &[EnvironmentRow],
+    edited: &[EnvironmentRow],
+) -> Vec<EnvironmentRow> {
+    // A key may be there twice, so the first one belongs to the first one, and so on.
+    let ids = |rows: &[EnvironmentRow]| {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let id = |r: &EnvironmentRow| {
+            let n = seen.entry(r.key.clone()).or_default();
+            *n += 1;
+            (r.key.clone(), *n)
+        };
+        rows.iter().map(id).collect::<Vec<_>>()
+    };
+    let (now, before, after) = (ids(current), ids(loaded), ids(edited));
+    type Id = (String, usize);
+    let find = |list: &[Id], id: &Id| list.iter().position(|i| i == id);
+    let mut out = vec![];
+    for (row, id) in edited.iter().zip(&after) {
+        let old = find(&before, id).map(|i| &loaded[i]);
+        let new = find(&now, id).map(|i| &current[i]);
+        let mut row = row.clone();
+        match (old, new) {
+            (Some(old), Some(new)) => {
+                if row.shared == old.shared {
+                    row.shared = new.shared.clone();
+                }
+                if row.local == old.local {
+                    row.local = new.local.clone();
+                }
+                if row.secret == old.secret {
+                    row.secret = new.secret;
+                }
+                if row.enabled == old.enabled {
+                    row.enabled = new.enabled;
+                }
+            }
+            (Some(old), None) if *old == row => continue,
+            (None, Some(new)) => row.local = row.local.or(new.local.clone()),
+            _ => {}
+        }
+        out.push(row);
+    }
+    let created = now.iter().zip(current);
+    let created =
+        created.filter(|(id, _)| find(&before, id).is_none() && find(&after, id).is_none());
+    out.extend(created.map(|(_, row)| row.clone()));
+    out
 }
 
 fn variable_rows(list: &Value, mut local: Fields) -> Vec<EnvironmentRow> {

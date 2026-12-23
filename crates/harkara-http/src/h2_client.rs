@@ -70,47 +70,44 @@ pub(crate) async fn run(
     };
     let receive = async {
         let response = response.await?;
-        Ok::<_, Error>((response, start.elapsed()))
-    };
-    let (response, wait) = {
-        let (mut upload, mut receive) = (std::pin::pin!(upload), std::pin::pin!(receive));
-        let mut uploading = true;
-        loop {
-            tokio::select! {
-                // The server may answer and reset the upload; its response still counts.
-                _ = &mut upload, if uploading => uploading = false,
-                r = &mut receive => break r?,
-            }
-        }
-    };
-    exchange.timing.wait = wait;
-    exchange.status = response.status().as_u16();
-    exchange.reason = response
-        .status()
-        .canonical_reason()
-        .unwrap_or_default()
-        .into();
-    let text = |v: &http::HeaderValue| String::from_utf8_lossy(v.as_bytes()).into_owned();
-    exchange.response_headers = response
-        .headers()
-        .iter()
-        .map(|(k, v)| (k.to_string(), text(v)))
-        .collect();
+        exchange.timing.wait = start.elapsed();
+        exchange.status = response.status().as_u16();
+        exchange.reason = response
+            .status()
+            .canonical_reason()
+            .unwrap_or_default()
+            .into();
+        let text = |v: &http::HeaderValue| String::from_utf8_lossy(v.as_bytes()).into_owned();
+        exchange.response_headers = response
+            .headers()
+            .iter()
+            .map(|(k, v)| (k.to_string(), text(v)))
+            .collect();
 
-    let start = Instant::now();
-    let mut decoder = Decoder::new(exchange.header("content-encoding"))?;
-    let mut body = response.into_body();
-    let mut size = 0;
-    while let Some(chunk) = body.data().await {
-        let chunk = chunk?;
-        body.flow_control().release_capacity(chunk.len())?;
-        size += chunk.len() as u64;
-        decoder.push(&chunk)?;
+        let start = Instant::now();
+        let mut decoder = Decoder::new(exchange.header("content-encoding"))?;
+        let mut body = response.into_body();
+        let mut size = 0;
+        while let Some(chunk) = body.data().await {
+            let chunk = chunk?;
+            body.flow_control().release_capacity(chunk.len())?;
+            size += chunk.len() as u64;
+            decoder.push(&chunk)?;
+        }
+        exchange.encoded_size = size;
+        let body = decoder.finish(size > 0)?;
+        exchange.timing.download = start.elapsed();
+        Ok::<_, Error>(body)
+    };
+    let (mut upload, mut receive) = (std::pin::pin!(upload), std::pin::pin!(receive));
+    let mut uploading = true;
+    loop {
+        tokio::select! {
+            // The server may answer and reset the upload; its response still counts.
+            _ = &mut upload, if uploading => uploading = false,
+            r = &mut receive => return r,
+        }
     }
-    exchange.encoded_size = size;
-    let body = decoder.finish(size > 0)?;
-    exchange.timing.download = start.elapsed();
-    Ok(body)
 }
 
 /// Sends a chunk as the peer's flow-control window allows.

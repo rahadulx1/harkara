@@ -182,6 +182,8 @@ pub struct Settings {
     /// Do not add a `Host` header when the request has none.
     pub omit_host: bool,
     pub timeout: Option<Duration>,
+    /// Keeps connections apart from all others. For logins that belong to a connection, as in NTLM.
+    pub private_connection: Option<String>,
 }
 
 impl Default for Settings {
@@ -200,6 +202,7 @@ impl Default for Settings {
             raw_url: false,
             omit_host: false,
             timeout: None,
+            private_connection: None,
         }
     }
 }
@@ -408,6 +411,13 @@ impl Client {
                 return Err(Error::InvalidHeader(k.clone()));
             }
         }
+        // Anything else here would end the first line early and start another header.
+        let is_token = |b: u8| b.is_ascii_graphic();
+        if !request.method.bytes().all(is_token)
+            || url.path_and_query.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        {
+            return Err(Error::InvalidUrl(url.href.clone()));
+        }
         // A pooled connection may have been closed by the server a moment ago. Retrying is only
         // safe when repeating the request cannot repeat an action.
         let repeatable = matches!(
@@ -452,6 +462,19 @@ impl Client {
     }
 }
 
+/// The address without its password and fragment.
+fn referer(url: &WireUrl) -> String {
+    let href = url.href.split('#').next().unwrap_or_default();
+    match (&url.user_info, href.split_once("://")) {
+        (Some(_), Some((scheme, rest))) => {
+            let host = rest.find(['/', '?']).unwrap_or(rest.len());
+            let start = rest[..host].rfind('@').map_or(0, |i| i + 1);
+            format!("{scheme}://{}", &rest[start..])
+        }
+        _ => href.to_owned(),
+    }
+}
+
 /// Prepares the next request of a redirect chain, following `postman-request`.
 fn redirect(request: &mut Request, location: &str, status: u16, s: &Settings) {
     let previous = request.url.clone();
@@ -463,7 +486,7 @@ fn redirect(request: &mut Request, location: &str, status: u16, s: &Settings) {
     request.url = Url::parse(&target).to_wire(s.raw_url);
     let mut remove = vec!["host"];
     if previous.host != request.url.host && !s.keep_auth_on_redirect {
-        remove.push("authorization");
+        remove.extend(["authorization", "cookie"]);
     }
     if !s.follow_original_method && !matches!(status, 307 | 308) {
         if request.method != "HEAD" {
@@ -479,6 +502,6 @@ fn redirect(request: &mut Request, location: &str, status: u16, s: &Settings) {
         .headers
         .retain(|(k, _)| !remove.iter().any(|r| k.eq_ignore_ascii_case(r)));
     if s.send_referer {
-        request.headers.push(("Referer".into(), previous.href));
+        request.headers.push(("Referer".into(), referer(&previous)));
     }
 }

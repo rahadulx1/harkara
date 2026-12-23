@@ -28,7 +28,7 @@ use gpui_kit::{
 };
 use harkara_desk::{
     assist::{open_variable, script_words, used_variables, SNIPPETS},
-    backend::{Outcome, Variable},
+    backend::{Inherited, Outcome, Variable},
     document::pretty_json,
     draft::{BodyKind, Draft, Row},
 };
@@ -363,6 +363,7 @@ pub struct RequestTab {
     token: Option<TokenState>,
     /// Set when this edits what a collection or folder shares with its requests.
     pub parent: Option<Parent>,
+    inherited: Inherited,
     variables: Rc<RefCell<Vec<Variable>>>,
     choice: Option<Choice>,
     pub response: Entity<ResponsePane>,
@@ -416,6 +417,7 @@ impl RequestTab {
             auth: vec![],
             token: None,
             parent: None,
+            inherited: Inherited::default(),
             choice: None,
             response: cx.new(|cx| ResponsePane::new(window, cx)),
             changed: draft.is_changed() || item_id.is_none(),
@@ -597,6 +599,13 @@ impl RequestTab {
         cx.notify();
     }
 
+    /// The saved request is gone, so this is a new one now.
+    pub fn detach(&mut self, cx: &mut Context<Self>) {
+        self.item_id = None;
+        self.changed = true;
+        cx.notify();
+    }
+
     pub fn is_changed(&self) -> bool {
         self.changed
     }
@@ -637,7 +646,13 @@ impl RequestTab {
         cx.notify();
     }
 
-    pub fn set_variables(&mut self, variables: Vec<Variable>, cx: &mut Context<Self>) {
+    pub fn set_variables(
+        &mut self,
+        variables: Vec<Variable>,
+        inherited: Inherited,
+        cx: &mut Context<Self>,
+    ) {
+        self.inherited = inherited;
         *self.variables.borrow_mut() = variables;
         cx.notify();
     }
@@ -657,8 +672,17 @@ impl RequestTab {
             .map(|v| (v.name.clone(), json!(v.value)))
             .collect();
         *values.scope_mut(ScopeKind::Environment) = Scope::from_object(scope);
-        let request: Value = values.resolve_value(&self.draft.to_item()["request"]);
-        Request::from_value(&request)
+        let item = self.draft.to_item();
+        let mut request = Request::from_value(&item["request"]);
+        // A request without its own auth uses the one of its folder or collection.
+        request.auth = request.auth.or_else(|| self.inherited.auth.clone());
+        let mut auth = request.auth.take();
+        for (_, value) in auth.iter_mut().flat_map(|a| a.params.iter_mut()) {
+            *value = values.resolve_value(value);
+        }
+        let mut request = Request::from_value(&values.resolve_value(&item["request"]));
+        request.auth = auth;
+        request
     }
 
     fn suggest(&mut self, input: &Entity<InputState>, cx: &mut Context<Self>) {
@@ -1214,14 +1238,38 @@ impl RequestTab {
             .into_any_element()
     }
 
+    /// A setting of this request, or the one its folders and collection give it.
+    fn behavior(&self, key: &str, default: bool) -> bool {
+        let own = self.draft.behavior.get(key).and_then(Value::as_bool);
+        own.or(self.inherited.behavior[key].as_bool())
+            .unwrap_or(default)
+    }
+
+    fn render_insecure(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.behavior("strictSSL", true) {
+            return None;
+        }
+        let theme = cx.theme();
+        let text = match self.draft.behavior.get("strictSSL") {
+            Some(_) => "This request does not check the server certificate",
+            None => "A folder or the collection turned off the check of the server certificate",
+        };
+        Some(
+            div()
+                .id("insecure-request")
+                .test_support()
+                .aria_label(text)
+                .px_3()
+                .pb_2()
+                .text_xs()
+                .text_color(theme.danger)
+                .child(text),
+        )
+    }
+
     fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let rows = SETTINGS.into_iter().map(|(key, label, default)| {
-            let on = self
-                .draft
-                .behavior
-                .get(key)
-                .and_then(Value::as_bool)
-                .unwrap_or(default);
+            let on = self.behavior(key, default);
             Checkbox::new(key)
                 .label(label)
                 .checked(on)
@@ -1332,6 +1380,7 @@ impl Render for RequestTab {
             .when(!is_parent, |d| {
                 d.child(self.render_url_bar(cx))
                     .children(self.render_used_variables(cx))
+                    .children(self.render_insecure(cx))
             })
             .child(
                 div()

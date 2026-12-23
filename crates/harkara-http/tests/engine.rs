@@ -502,3 +502,153 @@ async fn client_certificates_are_sent() {
         200
     );
 }
+
+/// Answers each connection with `reply` and keeps what it received.
+async fn canned(
+    reply: String,
+) -> (
+    std::net::SocketAddr,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let log = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let l = log.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let (mut got, mut b) = (vec![], [0; 4096]);
+            while let Ok(Ok(n)) =
+                tokio::time::timeout(Duration::from_millis(100), s.read(&mut b)).await
+            {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&b[..n]);
+            }
+            l.lock().unwrap().push(String::from_utf8(got).unwrap());
+            let _ = s.write_all(reply.as_bytes()).await;
+        }
+    });
+    (address, log)
+}
+
+const DONE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+#[tokio::test]
+async fn redirects_to_another_host_carry_no_secrets() {
+    let (b, second) = canned(DONE.into()).await;
+    let (a, _) = canned(format!("HTTP/1.1 302 Found\r\nLocation: http://localhost:{}/o\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", b.port())).await;
+    let mut r = get(&format!("http://bob:hunter2@{a}/x?a=b@c#frag"));
+    r.headers.push(("Cookie".into(), "sid=1".into()));
+    send(r).await.unwrap();
+    let second = second.lock().unwrap()[0].to_lowercase();
+    assert!(
+        second.contains(&format!("referer: http://{a}/x?a=b@c\r\n")),
+        "{second}"
+    );
+    assert!(
+        !second.contains("sid=1") && !second.contains("hunter2"),
+        "{second}"
+    );
+}
+
+#[tokio::test]
+async fn a_typed_chunked_header_gets_a_chunked_body() {
+    let (a, log) = canned(DONE.into()).await;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), "hello").unwrap();
+    for payload in [
+        Payload::Bytes(b"hello".to_vec()),
+        Payload::file(file.path()).unwrap(),
+        Payload::Empty,
+    ] {
+        let mut r = get(&format!("http://{a}/x"));
+        r.method = "POST".into();
+        r.payload = payload;
+        r.headers
+            .push(("Transfer-Encoding".into(), "chunked".into()));
+        send(r).await.unwrap();
+    }
+    let bodies: Vec<_> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.split_once("\r\n\r\n").unwrap().1.to_owned())
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            "5\r\nhello\r\n0\r\n\r\n",
+            "5\r\nhello\r\n0\r\n\r\n",
+            "0\r\n\r\n"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_server_may_stream_its_answer_while_it_reads() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let size = 20_000_000;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        let (mut got, mut b) = (vec![], vec![0; 65536]);
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = s.read(&mut b).await.unwrap();
+            got.extend_from_slice(&b[..n]);
+        }
+        let start = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        s.write_all(&got[start..]).await.unwrap();
+        let mut left = size - (got.len() - start);
+        while left > 0 {
+            let n = s.read(&mut b).await.unwrap();
+            s.write_all(&b[..n]).await.unwrap();
+            left -= n;
+        }
+    });
+    let mut r = get(&format!("http://{address}/"));
+    r.method = "POST".into();
+    r.payload = Payload::Bytes(vec![b'x'; size]);
+    r.headers.push(("Content-Length".into(), size.to_string()));
+    let r = tokio::time::timeout(Duration::from_secs(20), send(r))
+        .await
+        .expect("no hang")
+        .unwrap();
+    assert_eq!(r.body.len(), size);
+}
+
+#[tokio::test]
+async fn private_connections_are_not_shared() {
+    let (h, _) = start().await;
+    let client = Client::new();
+    let mut reused = vec![];
+    for name in [Some("a"), Some("a"), None, Some("b")] {
+        let s = Settings {
+            private_connection: name.map(str::to_owned),
+            ..Default::default()
+        };
+        reused.push(
+            client
+                .send(get(&format!("http://{h}/")), &s, None)
+                .await
+                .unwrap()
+                .last()
+                .reused,
+        );
+    }
+    assert_eq!(reused, [false, true, false, false]);
+}
+
+#[tokio::test]
+async fn an_address_cannot_add_headers() {
+    let (h, log) = start().await;
+    let mut r = get(&format!("http://{h}/"));
+    r.url.path_and_query = "/x HTTP/1.1\r\nEvil: 1\r\nA: ".into();
+    assert!(matches!(send(r).await, Err(Error::InvalidUrl(_))));
+    assert!(log.lock().unwrap().is_empty());
+}

@@ -10,7 +10,7 @@ mod postman;
 
 pub use curl::encode_component;
 pub use data::parse_data;
-pub use environment::Environment;
+pub use environment::{is_disabled, Environment};
 pub use import::{import, Import};
 pub use postman::{export_v21, import_collection, V21_SCHEMA};
 

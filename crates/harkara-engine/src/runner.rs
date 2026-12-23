@@ -156,6 +156,8 @@ async fn transfer(session: &Session, item: &Item) -> Result<Response, String> {
     }
     let jar = (item.behavior["disableCookies"] != true).then_some(&*session.cookies);
     let mut earlier = vec![];
+    let own = auth.as_ref().filter(|a| a.kind == "ntlm");
+    let own = own.map(|_| uuid::Uuid::new_v4().to_string());
     loop {
         let built = build(
             request.clone(),
@@ -163,7 +165,8 @@ async fn transfer(session: &Session, item: &Item) -> Result<Response, String> {
             &item.behavior,
             &session.settings,
         );
-        let (request, http) = built.map_err(|e| e.to_string())?;
+        let (request, mut http) = built.map_err(|e| e.to_string())?;
+        http.private_connection = own.clone();
         let mut response = session
             .client
             .send(request, &http, jar)

@@ -433,3 +433,71 @@ pm.test([await all('https://bank.example/'), await all('https://api.ok.example/'
         "{r:?}"
     );
 }
+
+#[tokio::test]
+async fn scripts_handle_large_responses() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = listener.local_addr().unwrap();
+    let json = format!(
+        "[{}\"é\"]",
+        "{\"id\": 12345, \"name\": \"some text\"},".repeat(500_000)
+    );
+    let size = json.len();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let _ = s.read(&mut [0; 4096]).await;
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n");
+            let _ = s.write_all(head.as_bytes()).await;
+            let _ = s.write_all(json.as_bytes()).await;
+        }
+    });
+    let code = "pm.test('status', () => pm.response.to.have.status(200)); const j = pm.response.json(); pm.test(j.length + j[j.length - 1] + pm.response.responseSize, () => {})";
+    let inner = format!("const r = await pm.sendRequest('http://{a}/'); pm.test('inner ' + r.json().length, () => {{}})");
+    let items = json!([{"name": "r", "event": [script("test", code), script("test", &inner)], "request": format!("http://{a}/")}]);
+    let (r, _) = go(&mut Session::default(), items, RunOptions::default()).await;
+    let names: Vec<_> = r.executions[0]
+        .assertions
+        .iter()
+        .map(|a| (a.name.clone(), a.passed))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("status".into(), true),
+            (format!("500001é{size}"), true),
+            ("inner 500001".into(), true)
+        ],
+        "{:?}",
+        r.executions[0].script_errors
+    );
+}
+
+#[tokio::test]
+async fn endless_console_output_is_stopped() {
+    let (h, _log) = start().await;
+    let code = "const big = 'x'.repeat(100000); while (true) console.log(big)";
+    let items =
+        json!([{"name": "r", "event": [script("test", code)], "request": format!("http://{h}/")}]);
+    let run = async { go(&mut Session::default(), items, RunOptions::default()).await };
+    let (r, _) = tokio::time::timeout(std::time::Duration::from_secs(30), run)
+        .await
+        .expect("it stops");
+    assert!(
+        r.executions[0].script_errors[0].message.contains("console"),
+        "{:?}",
+        r.executions[0].script_errors
+    );
+}
+
+#[tokio::test]
+async fn a_login_in_the_url_is_sent() {
+    let (h, log) = start().await;
+    let items = json!([{"name": "r", "request": format!("http://bob:p%40ss@{h}/")}]);
+    go(&mut Session::default(), items, RunOptions::default()).await;
+    // bob:p@ss
+    assert_eq!(
+        log.lock().unwrap()[0].header("authorization"),
+        Some("Basic Ym9iOnBAc3M=")
+    );
+}

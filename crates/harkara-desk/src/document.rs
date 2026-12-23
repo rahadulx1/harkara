@@ -120,7 +120,8 @@ fn line_starts(bytes: &[u8]) -> Vec<usize> {
     starts
 }
 
-/// Indents JSON without changing numbers, strings or key order. `None` if it is not JSON.
+/// Indents JSON without changing numbers, strings or key order. `None` if it is not JSON, or if it is
+/// nested so deeply that the spaces would fill the memory.
 pub fn pretty_json(text: &[u8]) -> Option<Vec<u8>> {
     #[derive(PartialEq, Clone, Copy)]
     enum Want {
@@ -138,12 +139,17 @@ pub fn pretty_json(text: &[u8]) -> Option<Vec<u8>> {
     }
     let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text);
     let mut out = Vec::with_capacity(text.len() + text.len() / 2);
+    let spaces = text.len().saturating_mul(40).min(512 << 20);
+    let limit = text.len() * 2 + spaces + (1 << 20);
     let mut open: Vec<u8> = vec![];
     let (mut want, mut i) = (Want::Value, 0);
     while let Some(&c) = text.get(i) {
         if matches!(c, b' ' | b'\n' | b'\r' | b'\t') {
             i += 1;
             continue;
+        }
+        if out.len() > limit {
+            return None;
         }
         let after_value = |open: &[u8]| match open.is_empty() {
             true => Want::Nothing,

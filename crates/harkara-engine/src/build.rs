@@ -1,3 +1,4 @@
+use base64::{prelude::BASE64_STANDARD, Engine};
 use harkara_auth::{sign, AuthError, Signable};
 use harkara_http::{self as http, HttpVersion, Multipart, Payload, Proxy};
 use harkara_model::{graphql_body, url::Url, Auth, Body, BodyMode, FormPart, KeyValue, Request};
@@ -77,6 +78,25 @@ pub fn resolve(
             .collect(),
     });
     (typed, auth)
+}
+
+fn percent_decode(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let (mut out, mut i) = (vec![], 0);
+    while i < bytes.len() {
+        let hex = text.get(i + 1..i + 3).filter(|_| bytes[i] == b'%');
+        match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(b) => {
+                out.push(b);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// The files that a resolved request would read.
@@ -188,6 +208,17 @@ pub fn build(
     }
 
     let url = typed.url.to_wire(raw_url);
+    let has_auth = headers
+        .iter()
+        .any(|h| h.key.eq_ignore_ascii_case("authorization"));
+    if let Some(info) = url.user_info.as_ref().filter(|_| !has_auth) {
+        let mut login = percent_decode(info);
+        if !login.contains(&b':') {
+            login.push(b':');
+        }
+        let value = format!("Basic {}", BASE64_STANDARD.encode(login));
+        headers.push(KeyValue::new("Authorization", value));
+    }
     let length = payload.len();
     let sends_length =
         !payload.is_empty() || !METHODS_WITHOUT_BODY.contains(&typed.method.as_str());
@@ -247,6 +278,7 @@ pub fn build(
         raw_url,
         omit_host: disabled("host"),
         timeout: s.request_timeout,
+        private_connection: None,
     };
     let headers = headers.into_iter().map(|h| (h.key, h.value)).collect();
     Ok((

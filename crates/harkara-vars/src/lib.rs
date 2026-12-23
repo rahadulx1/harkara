@@ -82,6 +82,9 @@ impl Scope {
     }
 }
 
+/// How much longer one pass may make a text.
+const MAX_GROWTH: usize = 64 << 20;
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Variables {
     scopes: [Scope; 5],
@@ -139,6 +142,7 @@ impl Variables {
 
     /// One pass over the innermost variables, or `None` when there are no `{{...}}` tokens.
     fn pass(&self, text: &str) -> Option<String> {
+        let limit = text.len() + MAX_GROWTH;
         let mut out = String::with_capacity(text.len());
         let (mut rest, mut replaced) = (text, false);
         while let Some(start) = rest.find("{{") {
@@ -158,6 +162,8 @@ impl Variables {
                 .map(js_string)
                 .or_else(|| dynamic::generate(name));
             match value {
+                // Variables that contain themselves would fill the memory.
+                Some(v) if out.len() + v.len() > limit => return None,
                 Some(v) => {
                     out.push_str(&v);
                     replaced = true;

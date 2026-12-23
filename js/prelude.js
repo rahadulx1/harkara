@@ -212,6 +212,13 @@
       if (timer.repeat) host.startTimer(id, timer.ms); else callbacks.delete(id);
       timer.run();
     },
+    // Used by the patched bundle, see PATCHES in crates/harkara-script.
+    bodies: {
+      body: (index, Buffer) => Buffer.from(host.body(index)),
+      isUtf8: (charset) => charset === undefined || /^utf-?8$/i.test(charset),
+      // `iconv` drops a byte order mark, `Buffer` keeps it.
+      text: (buffer, charset) => host.text(new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength), charset !== undefined),
+    },
     finish(bridge, dispatch) {
       return {
         dispatch,

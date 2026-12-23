@@ -1,12 +1,15 @@
 use crate::{flatted, Assertion, Command, Event, Execution, SandboxOptions};
 use rquickjs::context::EvalOptions;
-use rquickjs::{prelude::Opt, CatchResultExt, Context, Ctx, Function, Object, Persistent, Runtime};
+use rquickjs::{
+    prelude::Opt, ArrayBuffer, CatchResultExt, Context, Ctx, Function, Object, Persistent, Runtime,
+    TypedArray,
+};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{BinaryHeap, VecDeque};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
-use std::{cmp::Reverse, rc::Rc};
+use std::{cmp::Reverse, rc::Rc, sync::Arc};
 use tokio::sync::mpsc::UnboundedSender;
 
 const PRELUDE: &str = include_str!("../../../js/prelude.js");
@@ -17,6 +20,28 @@ const SANDBOX: &str = include_str!("../../../js/vendor/sandbox.js");
 const CANCEL_CHECK: Duration = Duration::from_millis(50);
 /// Lets the sandbox report its own timeout before the interrupt does.
 const TIMEOUT_GRACE: Duration = Duration::from_millis(100);
+
+/// Messages that one uninterrupted stretch of a script may pile up. They are outside of the memory
+/// limit of the script.
+const MAX_QUEUED: usize = 32 * 1024 * 1024;
+
+/// Changes to Postman's bundle that keep response bodies out of JSON, where every byte would
+/// take many, and decode text natively.
+const PATCHES: [(&str, &str); 3] = [
+    (
+        r#""Base64"===e.type&&"string"==typeof e.data?"#,
+        r#""Host"===e.type?__host.body(e.data,n):"Base64"===e.type&&"string"==typeof e.data?"#,
+    ),
+    (
+        "n.isBuffer(e)?i.encodingExists(t)?",
+        "n.isBuffer(e)?__host.isUtf8(t)?__host.text(e,t):i.encodingExists(t)?",
+    ),
+    // Nobody reads these from the result.
+    (
+        "toJSON(){return r.mapValues(this,function(e){",
+        "toJSON(){return r.mapValues(r.omit(this,['response','data']),function(e){",
+    ),
+];
 
 type JsFn = Persistent<Function<'static>>;
 type JsValue = Persistent<rquickjs::Value<'static>>;
@@ -33,11 +58,18 @@ struct Shared {
     unanswered: Cell<usize>,
     deadline: Cell<Option<Instant>>,
     interrupted: Cell<bool>,
+    /// Size of the messages in `outbox`.
+    queued: Cell<usize>,
+    bodies: RefCell<Vec<Arc<Vec<u8>>>>,
 }
 
 impl Shared {
     fn cancelled(&self) -> bool {
         self.events.borrow().as_ref().is_some_and(|e| e.is_closed())
+    }
+
+    fn is_flooded(&self) -> bool {
+        self.queued.get() > MAX_QUEUED
     }
 }
 
@@ -48,6 +80,8 @@ struct Vm {
     uncaught: JsFn,
     shared: Rc<Shared>,
     context: Context,
+    runtime: Runtime,
+    memory_limit: usize,
 }
 
 impl Drop for Vm {
@@ -167,6 +201,19 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> rquickjs::Result<Obj
         String::from_utf8_lossy(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).into_owned()
     };
     host.set("decodeUtf8", Function::new(ctx.clone(), decode)?)?;
+    let s = shared.clone();
+    let body = move |ctx: Ctx<'js>, index: usize| {
+        let body = s.bodies.borrow().get(index).cloned().unwrap_or_default();
+        ArrayBuffer::new(ctx, body.to_vec())
+    };
+    host.set("body", Function::new(ctx.clone(), body)?)?;
+    let text = |data: TypedArray<'js, u8>, strip: bool| {
+        // SAFETY: the bytes are copied before any other JavaScript can run and change them.
+        let bytes = unsafe { data.as_bytes() }.unwrap_or_default();
+        let bom = bytes.strip_prefix(b"\xef\xbb\xbf").filter(|_| strip);
+        String::from_utf8_lossy(bom.unwrap_or(bytes)).into_owned()
+    };
+    host.set("text", Function::new(ctx.clone(), text)?)?;
     let random = |n: usize| {
         (0..n.min(65536))
             .map(|_| rand::random::<u8>())
@@ -199,7 +246,9 @@ impl Vm {
         let shared = Rc::new(Shared::default());
         let s = shared.clone();
         runtime.set_interrupt_handler(Some(Box::new(move || {
-            let stop = s.cancelled() || s.deadline.get().is_some_and(|d| Instant::now() > d);
+            let stop = s.cancelled()
+                || s.is_flooded()
+                || s.deadline.get().is_some_and(|d| Instant::now() > d);
             if stop {
                 s.interrupted.set(true);
             }
@@ -230,6 +279,7 @@ impl Vm {
                 .map_err(|e| e.to_string())?;
             let s = shared.clone();
             let emit = Function::new(ctx.clone(), move |m: String| {
+                s.queued.set(s.queued.get() + m.len());
                 s.outbox.borrow_mut().push_back(m)
             })
             .map_err(text)?;
@@ -242,7 +292,19 @@ impl Vm {
             globals.remove("__uvm_dispatch").map_err(text)?;
             let timeout: Function = globals.get("setTimeout").map_err(text)?;
             globals.set("__uvm_setTimeout", timeout).map_err(text)?;
-            eval::<()>(&ctx, SANDBOX, "sandbox")?;
+            let mut source = SANDBOX.to_owned();
+            for (from, to) in PATCHES {
+                if source.matches(from).count() != 1 {
+                    return Err(format!("the sandbox bundle has changed: {from}"));
+                }
+                source = source.replacen(from, to, 1);
+            }
+            let source = format!("(function(__host){{{source}\n}})");
+            let start: Function = eval(&ctx, &source, "sandbox")?;
+            start
+                .call::<_, ()>((hooks.get::<_, Object>("bodies").map_err(text)?,))
+                .catch(&ctx)
+                .map_err(|e| format!("sandbox: {e}"))?;
             // The bundle keeps its own references; scripts must not see these.
             globals.remove("__uvm_emit").map_err(text)?;
             globals.remove("__uvm_setTimeout").map_err(text)?;
@@ -258,6 +320,8 @@ impl Vm {
             uncaught,
             shared,
             context,
+            runtime,
+            memory_limit: options.memory_limit,
         };
         vm.send("initialize", vec![json!({})])?;
         let limit = Instant::now() + Duration::from_secs(10);
@@ -363,12 +427,23 @@ impl Vm {
                 .timeout
                 .map(|t| Instant::now() + t + TIMEOUT_GRACE),
         );
+        shared.interrupted.set(false);
+        shared.queued.set(0);
+        // Text and parsed JSON of a body take several times its size.
+        let bodies: usize = execution.bodies.iter().map(|b| b.len()).sum();
+        let limit = self.memory_limit.saturating_add(bodies.saturating_mul(10));
+        self.runtime.set_memory_limit(limit);
+        *shared.bodies.borrow_mut() = execution.bodies.clone();
         let result = self.drive(execution, &events, inbox, waiting);
         *shared.events.borrow_mut() = None;
         shared.deadline.set(None);
         shared.unanswered.set(0);
         shared.outbox.borrow_mut().clear();
+        shared.bodies.borrow_mut().clear();
         result.map_err(|e| match e.is_empty() {
+            true if shared.is_flooded() => {
+                "the script was stopped because it wrote too much to the console at once".into()
+            }
             true => "sandbox: synchronous script execution timeout".into(),
             false => e,
         })
@@ -399,6 +474,7 @@ impl Vm {
             self.turn()?;
             loop {
                 let Some(message) = self.shared.outbox.borrow_mut().pop_front() else {
+                    self.shared.queued.set(0);
                     break;
                 };
                 if self.forward(id, &message, events)? {
@@ -421,7 +497,12 @@ impl Vm {
                     .min(CANCEL_CHECK)
             });
             match inbox.recv_timeout(pause) {
-                Ok(Command::Respond(event, args)) => {
+                Ok(Command::Respond(event, mut args, body)) => {
+                    if let (Some(body), Some(response)) = (body, args.get_mut(2)) {
+                        let mut bodies = self.shared.bodies.borrow_mut();
+                        response["stream"] = crate::body_stream(bodies.len());
+                        bodies.push(body);
+                    }
                     self.shared
                         .unanswered
                         .set(self.shared.unanswered.get().saturating_sub(1));

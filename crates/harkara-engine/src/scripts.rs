@@ -1,9 +1,8 @@
 use crate::{build::build, runner::RunEvent, runner::ScriptError, Item, Session, Settings};
-use base64::{prelude::BASE64_STANDARD, Engine};
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use harkara_http::{Client, CookieJar, Response};
 use harkara_model::{Auth, Request, Script};
-use harkara_script::{Assertion, Event};
+use harkara_script::{body_stream, Assertion, Event};
 use harkara_vars::{Scope, ScopeKind};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -34,7 +33,8 @@ const SCOPES: [(&str, ScopeKind); 4] = [
     ("globals", ScopeKind::Global),
 ];
 
-pub(crate) fn response_json(r: &Response) -> Value {
+/// The response without its body, which goes to the script separately.
+fn response_json(r: &Response) -> Value {
     let last = r.last();
     let header = |(k, v): &(String, String)| json!({"key": k, "value": v});
     json!({
@@ -42,7 +42,7 @@ pub(crate) fn response_json(r: &Response) -> Value {
         "status": last.reason,
         "code": last.status,
         "header": last.response_headers.iter().map(header).collect::<Vec<_>>(),
-        "stream": {"type": "Base64", "data": BASE64_STANDARD.encode(&*r.body)},
+        "stream": body_stream(0),
         "cookie": [],
         "responseTime": last.timing.total.as_millis() as u64,
         "responseSize": last.encoded_size,
@@ -71,8 +71,10 @@ pub(crate) async fn run_phase(
         "data": session.variables.scope(ScopeKind::Data).as_object(),
         "cookies": cookies(session, item, response),
     });
+    let mut bodies = vec![];
     if let Some(r) = response {
         context["response"] = response_json(r);
+        bodies.push(Arc::new(r.body.to_vec()));
     }
     for (owner, script) in scripts {
         for (name, kind) in SCOPES {
@@ -80,7 +82,7 @@ pub(crate) async fn run_phase(
         }
         context["request"] = item.request.clone();
         let result = run_script(
-            session, item, &owner, &script, &context, cursor, &mut phase, emit,
+            session, item, &owner, &script, &context, &bodies, cursor, &mut phase, emit,
         )
         .await;
         for (name, kind) in SCOPES {
@@ -130,6 +132,7 @@ async fn run_script(
     owner: &str,
     script: &Script,
     context: &Value,
+    bodies: &[Arc<Vec<u8>>],
     cursor: Cursor,
     phase: &mut Phase,
     emit: &mut (dyn FnMut(RunEvent) + Send),
@@ -143,6 +146,7 @@ async fn run_script(
             "length": cursor.length, "cycles": cursor.cycles}),
         legacy: json!({"_itemId": item.id, "_itemName": item.name, "_itemPath": item.path, "_eventItemName": owner}),
         timeout: session.settings.script_timeout,
+        bodies: bodies.to_vec(),
     });
     let fail = |phase: &mut Phase, error: &Value, emit: &mut (dyn FnMut(RunEvent) + Send)| {
         let text = |k: &str, default: &str| error[k].as_str().unwrap_or(default).to_owned();
@@ -223,7 +227,7 @@ async fn run_script(
 async fn script_request(
     (client, jar, settings): (Client, Arc<CookieJar>, Settings),
     mut request: Value,
-) -> Result<Value, String> {
+) -> Result<(Value, Option<Arc<Vec<u8>>>), String> {
     if request["body"]["mode"] == "file" {
         request["body"] = Value::Null;
     }
@@ -244,7 +248,8 @@ async fn script_request(
         .send(request, &http, Some(&jar))
         .await
         .map_err(|e| e.to_string())?;
-    Ok(response_json(&response))
+    let body = Arc::new(response.body.to_vec());
+    Ok((response_json(&response), Some(body)))
 }
 
 fn vault_call(

@@ -1,6 +1,6 @@
 use echo_server::start;
 use futures_util::StreamExt;
-use harkara_desk::backend::{Backend, Command, Event, RunSettings};
+use harkara_desk::backend::{combine, Backend, Command, EnvironmentRow, Event, RunSettings};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -551,6 +551,7 @@ async fn collections_and_folders_can_be_edited() {
         (&item["name"], rows.len(), &rows[0].shared),
         (&json!("C"), 2, &json!(1))
     );
+    let opened = rows.clone();
     rows.pop();
     rows[0].local = Some(json!("mine"));
     let auth = |t: &str| json!({"type": "bearer", "bearer": [{"key": "token", "value": t}]});
@@ -560,6 +561,7 @@ async fn collections_and_folders_can_be_edited() {
         folder: None,
         item: json!({"name": "C", "event": event, "request": {"auth": auth("c")}}),
         variables: rows,
+        loaded: opened,
     });
     let send = |tab| Command::Send {
         tab,
@@ -575,6 +577,7 @@ async fn collections_and_folders_can_be_edited() {
         folder: Some(folder),
         item: json!({"name": "F", "request": {"auth": auth("f")}}),
         variables: vec![],
+        loaded: vec![],
     });
     app.backend.send(send(1));
     app.wait(|e| matches!(e, Event::Sent { .. }).then_some(()))
@@ -809,4 +812,85 @@ async fn files_need_approval_for_each_collection() {
     app.wait(|e| matches!(e, Event::History(_)).then_some(()))
         .await;
     assert_eq!(log.lock().unwrap()[0].body, b"content");
+}
+
+#[test]
+fn edits_and_script_changes_are_combined() {
+    let row = |key: &str, shared: &str, local: Option<&str>| EnvironmentRow {
+        key: key.into(),
+        shared: shared.into(),
+        local: local.map(|l| l.into()),
+        secret: false,
+        enabled: true,
+    };
+    let loaded = [
+        row("token", "first", None),
+        row("url", "a", None),
+        row("old", "x", None),
+    ];
+    let now = [
+        row("token", "first", Some("fresh")),
+        row("url", "a", None),
+        row("old", "x", None),
+        row("made", "", Some("by script")),
+    ];
+    let edited = [
+        row("token", "first", None),
+        row("url", "b", None),
+        row("typed", "t", None),
+    ];
+    let expected = [
+        row("token", "first", Some("fresh")),
+        row("url", "b", None),
+        row("typed", "t", None),
+        row("made", "", Some("by script")),
+    ];
+    assert_eq!(combine(&now, &loaded, &edited), expected);
+}
+
+#[tokio::test]
+async fn switched_off_variables_stay_off_with_a_local_value() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.backend.send(Command::Import(
+        json!({"name": "E", "values": [{"key": "t", "value": "s"}]}).to_string(),
+    ));
+    let id = app
+        .wait(|e| {
+            if let Event::Environments(l) = e {
+                Some(l[0].id.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    let row = |enabled| {
+        vec![EnvironmentRow {
+            key: "t".into(),
+            shared: json!("s"),
+            local: Some(json!("l")),
+            secret: false,
+            enabled,
+        }]
+    };
+    app.backend.send(Command::SaveEnvironment {
+        id: id.clone(),
+        name: "E".into(),
+        rows: row(false),
+        loaded: row(true),
+    });
+    app.backend.send(Command::Send {
+        tab: 1,
+        item_id: None,
+        item: json!({"name": "R", "request": format!("http://{host}/?t={{{{t}}}}")}),
+        environment: Some(id),
+    });
+    app.wait(|e| matches!(e, Event::Sent { .. }).then_some(()))
+        .await;
+    assert!(
+        !log.lock().unwrap()[0].path.contains("t=l"),
+        "{}",
+        log.lock().unwrap()[0].path
+    );
 }

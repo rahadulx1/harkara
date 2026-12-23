@@ -9,7 +9,10 @@ pub mod flatted;
 mod vm;
 
 use serde_json::Value;
-use std::{sync::mpsc, time::Duration};
+use std::{
+    sync::{mpsc, Arc},
+    time::Duration,
+};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 #[derive(Debug, Clone)]
@@ -37,6 +40,13 @@ pub struct Execution {
     pub cursor: Value,
     pub legacy: Value,
     pub timeout: Option<Duration>,
+    /// Response bodies. JSON refers to one as [`body_stream`].
+    pub bodies: Vec<Arc<Vec<u8>>>,
+}
+
+/// The `stream` of a response whose body is handed over separately, without a detour through JSON.
+pub fn body_stream(index: usize) -> Value {
+    serde_json::json!({"type": "Host", "data": index})
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,7 +96,7 @@ enum Command {
     Execute(Box<Execution>, UnboundedSender<Event>),
     WarmUp,
     /// Event name prefix and arguments; the running execution's ID is appended.
-    Respond(&'static str, Vec<Value>),
+    Respond(&'static str, Vec<Value>, Option<Arc<Vec<u8>>>),
 }
 
 /// A handle to one script thread. Scripts sent to the same sandbox run one after another.
@@ -122,24 +132,39 @@ impl Sandbox {
     }
 
     /// Answers [`Event::Request`] with a Postman response object or an error message.
-    pub fn respond_request(&self, event_id: &Value, result: Result<Value, String>) {
-        self.respond("execution.response.", event_id, result);
+    /// Without a body, the response must hold its own `stream`.
+    pub fn respond_request(
+        &self,
+        event_id: &Value,
+        result: Result<(Value, Option<Arc<Vec<u8>>>), String>,
+    ) {
+        let (result, body) = match result {
+            Ok((response, body)) => (Ok(response), body),
+            Err(e) => (Err(e), None),
+        };
+        self.respond("execution.response.", event_id, result, body);
     }
 
     pub fn respond_cookies(&self, event_id: &Value, result: Result<Value, String>) {
-        self.respond("execution.cookies.", event_id, result);
+        self.respond("execution.cookies.", event_id, result, None);
     }
 
     pub fn respond_vault(&self, event_id: &Value, result: Result<Value, String>) {
-        self.respond("execution.vault.", event_id, result);
+        self.respond("execution.vault.", event_id, result, None);
     }
 
-    fn respond(&self, event: &'static str, event_id: &Value, result: Result<Value, String>) {
+    fn respond(
+        &self,
+        event: &'static str,
+        event_id: &Value,
+        result: Result<Value, String>,
+        body: Option<Arc<Vec<u8>>>,
+    ) {
         let id = event_id.clone();
         let args = match result {
             Ok(v) => vec![id, Value::Null, v],
             Err(message) => vec![id, serde_json::json!({"name": "Error", "message": message})],
         };
-        let _ = self.commands.send(Command::Respond(event, args));
+        let _ = self.commands.send(Command::Respond(event, args, body));
     }
 }

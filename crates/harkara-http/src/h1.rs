@@ -12,8 +12,12 @@ const MAX_HEAD: usize = 1024 * 1024;
 
 /// An HTTP/1.1 connection that writes headers exactly as given.
 pub(crate) struct H1 {
-    read: ReadHalf<Stream>,
+    input: Input,
     write: WriteHalf<Stream>,
+}
+
+struct Input {
+    read: ReadHalf<Stream>,
     buffer: BytesMut,
 }
 
@@ -35,9 +39,11 @@ impl H1 {
     pub fn new(stream: Stream) -> Self {
         let (read, write) = tokio::io::split(stream);
         Self {
-            read,
+            input: Input {
+                read,
+                buffer: BytesMut::new(),
+            },
             write,
-            buffer: BytesMut::new(),
         }
     }
 
@@ -46,8 +52,8 @@ impl H1 {
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         let mut byte = [0; 1];
         let mut buf = tokio::io::ReadBuf::new(&mut byte);
-        let read = std::pin::Pin::new(&mut self.read);
-        self.buffer.is_empty()
+        let read = std::pin::Pin::new(&mut self.input.read);
+        self.input.buffer.is_empty()
             && tokio::io::AsyncRead::poll_read(read, &mut cx, &mut buf).is_pending()
     }
 
@@ -64,11 +70,11 @@ impl H1 {
         head.push_str("\r\n");
         self.write.write_all(head.as_bytes()).await?;
         self.write.flush().await?;
-        let head = read_head(&mut self.read, &mut self.buffer).await?;
+        let head = self.input.head().await?;
         if !(200..300).contains(&head.status) {
             return Err(Error::Proxy(format!("{} {}", head.status, head.reason)));
         }
-        Ok(self.read.unsplit(self.write))
+        Ok(self.input.read.unsplit(self.write))
     }
 
     /// Returns the body and whether the connection can be used again.
@@ -83,43 +89,71 @@ impl H1 {
             text.push_str(&format!("{k}: {v}\r\n"));
         }
         text.push_str("\r\n");
-        let start = Instant::now();
-        // The server may answer before the upload ends, so read and write at the same time.
-        let mut sent = false;
-        let head = {
-            let writer = Mutex::new(&mut self.write);
-            let mut write = pin!(async {
-                let mut first = text.into_bytes();
-                if let Payload::Bytes(b) = payload {
+        let has = |name: &str| find(&exchange.request_headers, name);
+        let chunked = has("content-length").is_none()
+            && has("transfer-encoding").is_some_and(|v| v.to_lowercase().ends_with("chunked"));
+        // The server may answer before the upload ends, so read and write at the same time. Some
+        // stop reading until their answer is read.
+        let writer = Mutex::new(&mut self.write);
+        let mut write = pin!(async {
+            let mut first = text.into_bytes();
+            match payload {
+                Payload::Bytes(b) if !chunked => first.extend_from_slice(b),
+                Payload::Bytes(b) if !b.is_empty() => {
+                    first.extend_from_slice(format!("{:x}\r\n", b.len()).as_bytes());
                     first.extend_from_slice(b);
+                    first.extend_from_slice(b"\r\n");
                 }
-                writer.lock().await.write_all(&first).await?;
-                if let Payload::Segments(_) = payload {
-                    let send = |chunk: bytes::Bytes| async {
-                        let chunk = chunk;
-                        Ok(writer.lock().await.write_all(&chunk).await?)
-                    };
-                    each_chunk(payload, send).await?;
-                }
-                writer.lock().await.flush().await?;
-                Ok::<_, Error>(())
-            });
-            let mut read = pin!(read_head(&mut self.read, &mut self.buffer));
-            let mut write_error = None;
-            loop {
-                tokio::select! {
-                    result = &mut write, if !sent && write_error.is_none() => match result {
-                        Ok(()) => sent = true,
-                        // A response may still be waiting, for example "413 Too Large".
-                        Err(e) => write_error = Some(e),
-                    },
-                    head = &mut read => break match (head, write_error) {
-                        (Err(Error::Incomplete | Error::Io(_)), Some(e)) => return Err(e),
-                        (head, _) => head?,
-                    },
-                }
+                _ => {}
             }
-        };
+            writer.lock().await.write_all(&first).await?;
+            if let Payload::Segments(_) = payload {
+                let send = |chunk: bytes::Bytes| async {
+                    let chunk = chunk;
+                    let mut writer = writer.lock().await;
+                    if chunked && !chunk.is_empty() {
+                        let size = format!("{:x}\r\n", chunk.len());
+                        writer.write_all(size.as_bytes()).await?;
+                        writer.write_all(&chunk).await?;
+                        return Ok(writer.write_all(b"\r\n").await?);
+                    }
+                    Ok(writer.write_all(&chunk).await?)
+                };
+                each_chunk(payload, send).await?;
+            }
+            if chunked {
+                writer.lock().await.write_all(b"0\r\n\r\n").await?;
+            }
+            writer.lock().await.flush().await?;
+            Ok::<_, Error>(())
+        });
+        let mut read = pin!(self.input.response(exchange));
+        let (mut sent, mut write_error) = (false, None);
+        loop {
+            tokio::select! {
+                result = &mut write, if !sent && write_error.is_none() => match result {
+                    Ok(()) => sent = true,
+                    // A response may still be waiting, for example "413 Too Large".
+                    Err(e) => write_error = Some(e),
+                },
+                done = &mut read => return match (done, write_error) {
+                    (Err(Error::Incomplete | Error::Io(_)), Some(e)) => Err(e),
+                    (done, _) => done.map(|(body, reusable)| (body, reusable && sent)),
+                },
+            }
+        }
+    }
+}
+
+impl Input {
+    async fn head(&mut self) -> Result<Head, Error> {
+        read_head(&mut self.read, &mut self.buffer).await
+    }
+
+    /// Reads a response into the exchange.
+    async fn response(&mut self, exchange: &mut Exchange) -> Result<(Body, bool), Error> {
+        let start = Instant::now();
+        let head = self.head().await?;
         exchange.timing.wait = start.elapsed();
         exchange.status = head.status;
         exchange.reason = head.reason;
@@ -134,7 +168,7 @@ impl H1 {
         let framing = framing(exchange)?;
         let mut decoder = Decoder::new(exchange.header("content-encoding"))?;
         let mut size = 0u64;
-        let mut reusable = sent && head.minor == 1;
+        let mut reusable = head.minor == 1 && head.status != 101;
         match framing {
             Framing::Empty => {}
             Framing::Length(mut left) => {
@@ -230,7 +264,7 @@ impl H1 {
 }
 
 fn framing(e: &Exchange) -> Result<Framing, Error> {
-    if e.method == "HEAD" || matches!(e.status, 204 | 304) {
+    if e.method == "HEAD" || matches!(e.status, 101 | 204 | 304) {
         return Ok(Framing::Empty);
     }
     if find(&e.response_headers, "transfer-encoding")

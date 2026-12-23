@@ -272,6 +272,7 @@ fn tabs_open_close_and_come_back_with_unsaved_edits(cx: &mut TestAppContext) {
     ui.press("secondary-t");
     ui.fill("url", "http://three");
     ui.press("secondary-w");
+    ui.click_label("Discard changes");
     assert_eq!(ui.value("url"), "http://two");
     let app = ui.app.clone();
     ui.act(|_, cx| app.update(cx, |a, cx| a.save_tabs(cx)));
@@ -631,5 +632,71 @@ fn an_imported_request_asks_before_it_sends_a_file(cx: &mut TestAppContext) {
             .unwrap()
             .first()
             .is_some_and(|r| r.body == b"content")
+    });
+}
+
+#[gpui_kit::test]
+fn closing_an_unsaved_request_asks_first(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.fill("url", "http://h/typed");
+    let close = shortcut("secondary-w");
+    ui.press(&close);
+    ui.wait_for("Close “http://h/typed” without saving your changes?");
+    ui.click_label("Cancel");
+    assert_eq!(
+        ui.act(|w, _| w.find("url").value().map(str::to_owned))
+            .as_deref(),
+        Some("http://h/typed")
+    );
+}
+
+#[gpui_kit::test]
+fn a_deleted_request_stays_open_as_unsaved(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(collection("h"));
+    ui.wait_for("POST Create order");
+    ui.click_label("POST Create order");
+    ui.wait_for("Create order");
+    ui.mouse("POST Create order", MouseButton::Right);
+    ui.click_label("Delete");
+    ui.click("dialog-ok");
+    ui.wait_for("Create order, unsaved");
+}
+
+#[gpui_kit::test]
+fn an_inherited_missing_certificate_check_is_shown(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let mut c = collection("h");
+    c["protocolProfileBehavior"] = json!({"strictSSL": false});
+    ui.import(c);
+    ui.wait_for("POST Create order");
+    ui.click_label("POST Create order");
+    ui.wait_for("A folder or the collection turned off the check of the server certificate");
+}
+
+#[gpui_kit::test]
+fn an_open_environment_shows_what_scripts_changed(cx: &mut TestAppContext) {
+    let (_rt, host, _log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let script = json!([{"listen": "test", "script": {"exec": ["pm.collectionVariables.set('made', 'by script')"]}}]);
+    ui.import(json!({"info": {"name": "C", "schema": "v2.1.0"}, "variable": [{"key": "a", "value": "1"}], "item": [{"name": "Up", "event": script, "request": format!("http://{host}/up")}]}));
+    ui.wait_for("Collection C");
+    ui.mouse("Collection C", MouseButton::Right);
+    ui.click_label("Edit");
+    ui.wait_for("C settings");
+    ui.click_label("GET Up");
+    ui.until("the tab opens", |w, _| {
+        w.find("url").value().is_some_and(|u| u.ends_with("/up"))
+    });
+    ui.send();
+    ui.click_label("C settings");
+    ui.until("the new variable shows", |w, _| {
+        w.find_all_by_label("Local value")
+            .iter()
+            .any(|e| e.value() == Some("by script"))
     });
 }

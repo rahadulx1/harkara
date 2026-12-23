@@ -362,3 +362,45 @@ async fn certificate_lists_apply_to_their_hosts() {
         "{err}"
     );
 }
+
+#[tokio::test]
+async fn an_exported_environment_keeps_what_the_run_did_not_change() {
+    let f = Fixture::new().await;
+    f.collection(json!([{"name": "One", "event": test("pm.environment.set('a', 'new'); pm.environment.unset('gone'); pm.environment.set('b', 2)"), "request": "http://{{host}}/"}]));
+    let host = json!({"key": "host", "value": f.host, "type": "default", "enabled": true});
+    let secret =
+        json!({"key": "a", "value": "old", "type": "secret", "description": "d", "enabled": true});
+    let off = json!({"key": "off", "value": "x", "enabled": false});
+    let gone = json!({"key": "gone", "value": "x", "enabled": true});
+    std::fs::write(
+        f.path("e.json"),
+        json!({"id": "1", "name": "E", "x-own": 1, "values": [host, secret, off, gone]})
+            .to_string(),
+    )
+    .unwrap();
+    let (code, _, err) = f
+        .harkara(&[
+            "run",
+            "c.json",
+            "-e",
+            "e.json",
+            "--export-environment",
+            "e.json",
+        ])
+        .await;
+    assert_eq!(code, 0, "{err}");
+    let e: Value = serde_json::from_str(&read(&f.path("e.json"))).unwrap();
+    assert_eq!(
+        (
+            &e["x-own"],
+            &e["values"][2],
+            e["values"].as_array().unwrap().len()
+        ),
+        (&json!(1), &off, 4)
+    );
+    assert_eq!(
+        e["values"][1],
+        json!({"key": "a", "value": "new", "type": "secret", "description": "d", "enabled": true})
+    );
+    assert_eq!(e["values"][3]["key"], "b");
+}

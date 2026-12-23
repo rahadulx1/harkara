@@ -26,7 +26,7 @@ use gpui_kit::{
     Window,
 };
 use harkara_desk::{
-    backend::{Backend, CollectionTree, Command, EnvironmentRow, Event, Ready},
+    backend::{combine, Backend, CollectionTree, Command, EnvironmentRow, Event, Ready},
     draft::{Draft, Row},
 };
 use harkara_store::{HistoryEntry, KeySource, Named};
@@ -127,9 +127,12 @@ fn edited_rows(loaded: &[EnvironmentRow], rows: Vec<Row>) -> Vec<EnvironmentRow>
         let old = loaded.iter().find(|o| o.key == r.key);
         let old_local = old.and_then(|o| o.local.as_ref());
         let hidden = old_local.is_some_and(Value::is_null);
+        // A script unset it here. Typing a new value means that it should count again.
+        let same = old.is_some_and(|o| shown(&o.shared) == r.value);
         EnvironmentRow {
             shared: keep(old.map(|o| &o.shared), &r.value),
-            local: (hidden || !r.description.is_empty()).then(|| keep(old_local, &r.description)),
+            local: ((hidden && same) || !r.description.is_empty())
+                .then(|| keep(old_local, &r.description)),
             secret: r.file,
             enabled: r.enabled,
             key: r.key,
@@ -219,7 +222,23 @@ impl Harkara {
     fn event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Ready(ready) => self.start(ready, window, cx),
-            Event::Collections(c) => self.collections = c,
+            Event::Collections(c) => {
+                self.collections = c;
+                self.detach_deleted(cx);
+            }
+            Event::Saved { item_id, item } => {
+                for tab in &self.tabs {
+                    if let Content::Request(request) = &tab.content {
+                        // The user may have typed on since.
+                        let tab = request.read(cx);
+                        if tab.item_id.as_ref() == Some(&item_id) && tab.draft.to_item() == item {
+                            request.update(cx, |t, cx| t.saved(item_id.clone(), cx));
+                        }
+                    }
+                }
+                self.changed(cx);
+            }
+            Event::RowsChanged { owner, rows } => self.refresh_rows(&owner, rows, window, cx),
             Event::Environments(e) => {
                 self.environments = e;
                 let exists = |id: &String| self.environments.iter().any(|e| e.id == *id);
@@ -320,9 +339,13 @@ impl Harkara {
                 }
                 self.ask_variables(cx);
             }
-            Event::Variables { tab, variables } => {
+            Event::Variables {
+                tab,
+                variables,
+                inherited,
+            } => {
                 if let Some(request) = self.request(tab) {
-                    request.update(cx, |t, cx| t.set_variables(variables, cx));
+                    request.update(cx, |t, cx| t.set_variables(variables, inherited, cx));
                 }
             }
             Event::EnvironmentOpened { id, name, rows } => {
@@ -617,11 +640,60 @@ impl Harkara {
         self.activate(self.tabs.len() - 1, window, cx);
     }
 
+    /// Requests that were deleted stay open as new ones.
+    fn detach_deleted(&mut self, cx: &mut Context<Self>) {
+        for tab in &self.tabs {
+            let Content::Request(request) = &tab.content else {
+                continue;
+            };
+            let exists = |id: &String| {
+                let mut rows = self.collections.iter().flat_map(|c| c.rows.iter());
+                rows.any(|r| r.id == *id)
+            };
+            if request
+                .read(cx)
+                .item_id
+                .as_ref()
+                .is_some_and(|id| !exists(id))
+            {
+                request.update(cx, |t, cx| t.detach(cx));
+            }
+        }
+    }
+
+    /// Shows what scripts changed in an open editor, without losing edits.
+    fn refresh_rows(
+        &mut self,
+        owner: &str,
+        rows: Vec<EnvironmentRow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for tab in &mut self.tabs {
+            let (table, loaded) = match &mut tab.content {
+                Content::Environment(e) if e.id == owner => (e.table.clone(), &mut e.loaded),
+                Content::Parent(tab, loaded) => {
+                    let parent = tab.read(cx).parent.as_ref();
+                    let parent = parent.filter(|p| p.collection == owner);
+                    let Some(table) = parent.and_then(|p| p.variables.clone()) else {
+                        continue;
+                    };
+                    (table, loaded)
+                }
+                _ => continue,
+            };
+            let edited = edited_rows(loaded, table.read(cx).rows());
+            let merged = environment_table_rows(&combine(&rows, loaded, &edited));
+            table.update(cx, |t, cx| t.set_rows(&merged, window, cx));
+            *loaded = rows.clone();
+        }
+    }
+
     fn save_parent(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
-        let Content::Parent(tab, loaded) = &tab.content else {
+        let Content::Parent(tab, loaded) = &mut tab.content else {
             return;
         };
         let tab = tab.read(cx);
@@ -629,12 +701,15 @@ impl Harkara {
             return;
         };
         let rows = parent.variables.as_ref().map(|t| t.read(cx).rows());
-        self.send(Command::SaveParent {
+        let variables = edited_rows(loaded, rows.unwrap_or_default());
+        let command = Command::SaveParent {
             collection: parent.collection.clone(),
             folder: parent.folder.clone(),
             item: tab.draft.to_item(),
-            variables: edited_rows(loaded, rows.unwrap_or_default()),
-        });
+            loaded: std::mem::replace(loaded, variables.clone()),
+            variables,
+        };
+        self.send(command);
         cx.notify();
     }
 
@@ -667,19 +742,21 @@ impl Harkara {
     }
 
     fn save_environment(&mut self, tab: u64, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.iter().find(|t| t.id == tab) else {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab) else {
             return;
         };
-        let Content::Environment(e) = &tab.content else {
+        let Content::Environment(e) = &mut tab.content else {
             return;
         };
         let rows = edited_rows(&e.loaded, e.table.read(cx).rows());
         let name = e.name.read(cx).value().to_string();
-        self.send(Command::SaveEnvironment {
+        let command = Command::SaveEnvironment {
             id: e.id.clone(),
             name,
+            loaded: std::mem::replace(&mut e.loaded, rows.clone()),
             rows,
-        });
+        };
+        self.send(command);
     }
 
     pub(crate) fn set_environment(&mut self, id: Option<String>, cx: &mut Context<Self>) {
@@ -717,7 +794,7 @@ impl Harkara {
         };
         if let Content::Request(request) = &tab.content {
             let request = request.read(cx);
-            if request.is_changed() && !request.is_empty() && request.item_id.is_some() {
+            if request.is_changed() && !request.is_empty() {
                 let title = request.title();
                 self.confirm_close(tab.id, title, window, cx);
                 return;
@@ -785,12 +862,7 @@ impl Harkara {
         match item_id {
             Some(item_id) => {
                 let item = request.read(cx).draft.to_item();
-                self.send(Command::Save {
-                    item_id: item_id.clone(),
-                    item,
-                });
-                request.update(cx, |t, cx| t.saved(item_id, cx));
-                self.changed(cx);
+                self.send(Command::Save { item_id, item });
             }
             None => self.ask_where_to_save(id, request, window, cx),
         }

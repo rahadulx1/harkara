@@ -29,6 +29,7 @@ struct Key {
     origin: String,
     tls: Option<TlsKey>,
     proxy: Option<(String, Option<(String, String)>)>,
+    private: Option<String>,
     version: HttpVersion,
 }
 
@@ -99,6 +100,7 @@ impl Pool {
             tls,
             proxy: proxy.map(|p| (p.address.clone(), p.credentials.clone())),
             version: s.version,
+            private: s.private_connection.clone(),
         };
         match self.take(&key) {
             Some(c) => Ok(c),
@@ -121,8 +123,12 @@ impl Pool {
 
     fn put(&self, connection: Connection) {
         let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        // Also ends connections that nobody will ask for again.
+        idle.retain(|_, list| {
+            list.retain(|i| i.since.elapsed() < IDLE_LIMIT);
+            !list.is_empty()
+        });
         let list = idle.entry(connection.key.clone()).or_default();
-        list.retain(|i| i.since.elapsed() < IDLE_LIMIT);
         if list.len() < IDLE_PER_HOST {
             list.push(Idle {
                 connection,

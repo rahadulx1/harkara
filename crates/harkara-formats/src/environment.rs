@@ -2,6 +2,13 @@ use crate::ImportError;
 use harkara_vars::Scope;
 use serde_json::{Map, Value};
 
+/// Whether a list of variables has this key, but only switched off.
+pub fn is_disabled(values: &Value, key: &str) -> bool {
+    let mut found = values.as_array().into_iter().flatten();
+    let mut same = found.by_ref().filter(|v| v["key"] == key).peekable();
+    same.peek().is_some() && same.all(|v| v["enabled"] == false || v["disabled"] == true)
+}
+
 /// An environment or globals file.
 ///
 /// Local values stay on this machine: they override shared values here and are never exported.
@@ -36,6 +43,9 @@ impl Environment {
     pub fn scope(&self) -> Scope {
         let mut scope = Scope::from_values(&self.shared["values"]);
         for (k, v) in &self.local {
+            if is_disabled(&self.shared["values"], k) {
+                continue;
+            }
             match v {
                 Value::Null => scope.unset(k),
                 v => scope.set(k, v.clone()),

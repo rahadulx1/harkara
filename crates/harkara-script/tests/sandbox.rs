@@ -26,6 +26,7 @@ async fn run_with(
         cursor: json!({}),
         legacy: json!({"_itemId": "i", "_itemName": "My request"}),
         timeout: timeout.map(Duration::from_millis),
+        bodies: vec![],
     });
     let mut run = Run::default();
     while let Some(e) = events.recv().await {
@@ -42,8 +43,8 @@ async fn run_with(
                 .push(e["message"].as_str().unwrap_or_default().into()),
             Event::Request { event_id, request } => {
                 let url = request["url"].clone();
-                sandbox.respond_request(&event_id, Ok(json!({"code": 200, "status": "OK", "header": [], "responseTime": 1,
-                    "stream": {"type": "Buffer", "data": format!("{{\"got\":{}}}", url["path"]).into_bytes()}})));
+                sandbox.respond_request(&event_id, Ok((json!({"code": 200, "status": "OK", "header": [], "responseTime": 1,
+                    "stream": {"type": "Buffer", "data": format!("{{\"got\":{}}}", url["path"]).into_bytes()}}), None)));
             }
             Event::Cookies { event_id, .. } => {
                 sandbox.respond_cookies(&event_id, Err("denied".into()))
