@@ -29,6 +29,11 @@ jobs:
         working-directory: tests/conformance
       - run: cargo build --workspace
       - run: node tests/conformance/compare.js
+  budgets:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo run --release -p harkara-desk --example budgets
   policy:
     runs-on: ubuntu-latest
     steps:

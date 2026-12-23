@@ -46,6 +46,13 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - Insomnia template tags and scripts are reported, not converted. Postman v1 is not supported.
 - Generated Go, PHP, C# and PowerShell code has never been run. Tests run the cURL, JavaScript, Python, Ruby and Java output where those tools are installed.
 
+## Performance
+
+`cargo run --release -p harkara-desk --example budgets` measures the budgets that need no window and fails when one is
+missed. On a Mac with Apple silicon: importing 5,000 requests took 73 ms, a request with everything around it 0.23 ms,
+a simple `pm.test` 1.8 ms more. It checks fixed limits, not the 10% regression rule of the plan. Tab switching and frame
+times have not been measured.
+
 ## Not built yet
 
 - Phase 5: visualizer and HTML preview.
