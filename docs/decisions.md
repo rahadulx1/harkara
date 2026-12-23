@@ -39,6 +39,14 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 - OAuth tokens are never written into a collection. The login page must be http or https and the answer comes to 127.0.0.1.
 - Values that scripts set stay on this computer and are not exported.
 
+## Other protocols
+
+- MQTT is version 3.1.1 and written here instead of using `rumqttc`, which cannot use our proxy and client certificates and depends on an old certificate library. It sends with QoS 0 or 1 and receives any.
+- gRPC uses `h2` directly instead of `tonic`, for the same reason. Compressed messages are not supported.
+- Schemas from server reflection are repaired when the server forgets to list imports, as the Node.js library does.
+- Socket.IO works over WebSocket only and supports servers of version 3 and 4. It reports binary attachments, but does not put them into their message.
+- WebSocket compression is not offered to the server.
+
 ## Limits
 
 - JSON that is nested so deeply that indenting would fill the memory is shown as it is.

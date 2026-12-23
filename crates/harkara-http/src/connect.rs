@@ -165,7 +165,10 @@ impl Pool {
     /// A new connection for a protocol that takes it over. A proxy only passes the bytes on.
     pub async fn raw(&self, url: &WireUrl, s: &Settings) -> Result<Stream, Error> {
         let s = Settings {
-            version: HttpVersion::Http1,
+            version: match s.version {
+                HttpVersion::Auto => HttpVersion::Http1,
+                v => v,
+            },
             ..s.clone()
         };
         let (port, key, proxy) = Self::key(url, &s)?;

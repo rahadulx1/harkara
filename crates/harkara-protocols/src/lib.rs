@@ -1,6 +1,7 @@
 //! Protocols that keep a connection open. All of them look the same to their user: a
 //! [`Channel`] that takes commands and reports events.
 
+pub mod grpc;
 pub mod mqtt;
 pub mod socketio;
 pub mod websocket;
@@ -30,14 +31,12 @@ impl Data {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// The name is the event in Socket.IO and the topic in MQTT. Others have none.
-    Message {
-        name: Option<String>,
-        data: Data,
-    },
+    Message { name: Option<String>, data: Data },
     /// MQTT only.
     Subscribe(String),
     /// MQTT only.
     Unsubscribe(String),
+    /// Ends the connection. In gRPC it only ends the input; the answer may go on.
     Close,
 }
 

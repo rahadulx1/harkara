@@ -15,7 +15,9 @@ use harkara_mock::{
     Mock, Served,
 };
 use harkara_model::Collection;
-use harkara_protocols::{mqtt, socketio, websocket, Command as Channelled, Data, Event};
+use harkara_protocols::{
+    grpc, grpc::Schema, mqtt, socketio, websocket, Channel, Command as Channelled, Data, Event,
+};
 use harkara_vars::{Scope, ScopeKind};
 use report::Report;
 use serde_json::{json, Value};
@@ -46,6 +48,8 @@ enum Command {
     Send(Box<SendArgs>),
     /// Open a WebSocket, Socket.IO or MQTT connection. Lines you type are sent as messages
     Connect(Box<ConnectArgs>),
+    /// Call a gRPC method, or list the methods of a server
+    Grpc(Box<GrpcArgs>),
     /// Run a collection and its tests
     Run(Box<RunArgs>),
     /// Run a collection with many users at once and measure response times
@@ -91,6 +95,32 @@ struct ConnectArgs {
     /// Stay connected this long after the input ends, in milliseconds
     #[arg(long, value_name = "MS", default_value_t = 1000)]
     wait: u64,
+}
+
+#[derive(Args)]
+struct GrpcArgs {
+    /// grpc:// or grpcs:// address
+    url: String,
+    /// Method, as package.Service/Method. Lists all methods without it
+    method: Option<String>,
+    #[command(flatten)]
+    common: Common,
+    /// Proto file with the services. Asks the server without it. Can be repeated
+    #[arg(long, value_name = "FILE")]
+    proto: Vec<PathBuf>,
+    /// Folder in which imports of proto files are searched. Can be repeated
+    #[arg(short = 'I', long, value_name = "DIR")]
+    include: Vec<PathBuf>,
+    /// Metadata, as "Name: value"
+    #[arg(short = 'H', long)]
+    header: Vec<String>,
+    /// Message, as JSON. Without it, messages come from the input: one per line when the method
+    /// takes several, and the whole input otherwise
+    #[arg(short, long, value_name = "JSON")]
+    message: Vec<String>,
+    /// Print an example message for the method and exit
+    #[arg(long, requires = "method")]
+    example: bool,
 }
 
 #[derive(Args)]
@@ -316,6 +346,7 @@ async fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Send(a) => send(*a).await,
         Command::Connect(a) => connect(*a).await,
+        Command::Grpc(a) => call(*a).await,
         Command::Run(a) => run_collection(*a).await,
         Command::Load(a) => load(*a).await,
         Command::Mock(a) => mock(a).await,
@@ -471,11 +502,10 @@ async fn send(a: SendArgs) -> Result<bool, String> {
 }
 
 async fn connect(a: ConnectArgs) -> Result<bool, String> {
-    use tokio::io::{AsyncBufReadExt, BufReader};
     let session = session(&a.common)?;
     let settings = session.settings.connection();
     let url = session.variables.resolve(&a.url);
-    let mut channel = if url.starts_with("mqtt") {
+    let channel = if url.starts_with("mqtt") {
         let login = a.user.as_deref();
         let options = mqtt::Options {
             client_id: a.client_id,
@@ -512,14 +542,25 @@ async fn connect(a: ConnectArgs) -> Result<bool, String> {
     for c in first {
         let _ = channel.commands.send(c).await;
     }
+    talk(channel, &url, a.to, true, a.wait).await
+}
+
+/// Prints events and sends the lines of the input until the connection ends.
+async fn talk(
+    mut channel: Channel,
+    url: &str,
+    name: Option<String>,
+    read_input: bool,
+    wait: u64,
+) -> Result<bool, String> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    let mut until: Option<tokio::time::Instant> = None;
+    let mut reading = read_input;
+    let mut close_at = (!reading).then(tokio::time::Instant::now);
     loop {
         tokio::select! {
             event = channel.events.recv() => match event {
-                Some(Event::Opened(_)) => {
-                    eprintln!("Connected to {}", printable(&url));
-                }
+                Some(Event::Opened(_)) => eprintln!("Connected to {}", printable(url)),
                 Some(Event::Message { name, data }) => {
                     let data = match &data {
                         Data::Text(t) => printable(t).to_string(),
@@ -535,24 +576,79 @@ async fn connect(a: ConnectArgs) -> Result<bool, String> {
                 }
                 None => return Ok(true),
             },
-            line = lines.next_line(), if until.is_none() => match line.map_err(|e| e.to_string())? {
+            line = lines.next_line(), if reading => match line.map_err(|e| e.to_string())? {
                 Some(line) => {
-                    let _ = channel.commands.send(message(line)).await;
+                    let data = Data::Text(line);
+                    let _ = channel.commands.send(Channelled::Message { name: name.clone(), data }).await;
                 }
-                None => until = Some(tokio::time::Instant::now() + Duration::from_millis(a.wait)),
+                None => {
+                    reading = false;
+                    close_at = Some(tokio::time::Instant::now() + Duration::from_millis(wait));
+                }
             },
-            _ = tokio::time::sleep_until(until.unwrap_or_else(tokio::time::Instant::now)), if until.is_some() => {
+            _ = tokio::time::sleep_until(close_at.unwrap_or_else(tokio::time::Instant::now)), if close_at.is_some() => {
+                close_at = None;
                 let _ = channel.commands.send(Channelled::Close).await;
-                // Nothing more to send. Only the goodbye is left.
-                while let Some(e) = channel.events.recv().await {
-                    if let Event::Closed { error, .. } = e {
-                        return Ok(!error);
-                    }
-                }
-                return Ok(true);
             }
         }
     }
+}
+
+async fn call(a: GrpcArgs) -> Result<bool, String> {
+    let session = session(&a.common)?;
+    let settings = session.settings.connection();
+    let url = session.variables.resolve(&a.url);
+    let mut metadata = vec![];
+    for h in &a.header {
+        let (k, v) = input::header(h)?;
+        metadata.push((k.to_owned(), session.variables.resolve(v)));
+    }
+    let schema = match a.proto.is_empty() {
+        true => Schema::from_server(&session.client, &url, &settings, metadata.clone()).await?,
+        false => Schema::from_files(&a.proto, &a.include)?,
+    };
+    let methods = schema.methods();
+    let Some(wanted) = a.method else {
+        let kind = |m: &grpc::Method| match (m.client_streaming, m.server_streaming) {
+            (false, false) => "",
+            (true, false) => "  (stream of requests)",
+            (false, true) => "  (stream of answers)",
+            (true, true) => "  (streams both ways)",
+        };
+        let lines = methods.iter().map(|m| format!("{}{}\n", m.name, kind(m)));
+        print(printable(&lines.collect::<String>()).as_ref())?;
+        return Ok(true);
+    };
+    if a.example {
+        print(&(schema.example(&wanted)? + "\n"))?;
+        return Ok(true);
+    }
+    let channel = grpc::open(&session.client, &url, &settings, metadata, &schema, &wanted).await?;
+    let streams = methods
+        .iter()
+        .any(|m| m.name == wanted && m.client_streaming);
+    let mut messages: Vec<_> = a
+        .message
+        .iter()
+        .map(|m| session.variables.resolve(m))
+        .collect();
+    let read_input = streams && messages.is_empty();
+    if !streams && messages.is_empty() {
+        let mut whole = String::new();
+        if !std::io::stdin().is_terminal() {
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut whole)
+                .map_err(|e| e.to_string())?;
+        }
+        messages.push(whole);
+    }
+    for m in messages {
+        let data = Data::Text(m);
+        let _ = channel
+            .commands
+            .send(Channelled::Message { name: None, data })
+            .await;
+    }
+    talk(channel, &url, None, read_input, 0).await
 }
 
 async fn run_collection(a: RunArgs) -> Result<bool, String> {

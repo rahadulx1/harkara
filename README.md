@@ -25,6 +25,9 @@ harkara run collection.json -e environment.json -r cli,junit
 harkara load collection.json --help
 harkara mock collection.json --help
 harkara capture recorded.json
+harkara connect wss://example.com/socket
+harkara connect mqtt://localhost --subscribe 'sensors/#'
+harkara grpc grpc://localhost:50051
 harkara docs collection.json --help
 ```
 
@@ -61,6 +64,7 @@ scripts/check-layers.sh                                   # only harkara-app may
 | `harkara-script` | Postman's script sandbox in QuickJS |
 | `harkara-engine` | Sending, running, OAuth 2.0, load tests |
 | `harkara-store` | SQLite and the vault |
+| `harkara-protocols` | WebSocket, Socket.IO, MQTT and gRPC |
 | `harkara-mock` | Mock server and capture proxy |
 | `harkara-cli` | The `harkara` command |
 | `harkara-desk` | Desktop logic without a window |
