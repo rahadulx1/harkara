@@ -1,0 +1,28 @@
+$kind: http-request
+id: 11111111-1111-4111-8111-111111111111
+description: Desc **x**
+url: https://a.test:8/:id/b?q=1&d=2&n#frag
+method: GET
+headers:
+  - key: A
+    value: "1"
+  - key: B
+    value: "2"
+    disabled: true
+    description: hd
+  - key: A
+    value: "3"
+queryParams:
+  - key: q
+    value: "1"
+    description: qd
+  - key: d
+    value: "2"
+    disabled: true
+  - key: n
+    value: null
+pathVariables:
+  - key: id
+    value: "7"
+    description: vd
+order: 1000

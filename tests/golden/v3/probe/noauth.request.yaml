@@ -1,0 +1,6 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+auth:
+  type: noauth
+order: 25000

@@ -1,0 +1,8 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+body:
+  type: file
+  content:
+    src: /f.bin
+order: 13000

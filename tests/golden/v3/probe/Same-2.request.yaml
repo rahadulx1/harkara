@@ -1,0 +1,5 @@
+$kind: http-request
+name: Same
+url: "{{h}}/x"
+method: POST
+order: 19000

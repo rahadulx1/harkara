@@ -1,0 +1,10 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+body:
+  type: graphql
+  content:
+    query: "{a}"
+    variables: '{"x":1}'
+    operationName: Q
+order: 14000

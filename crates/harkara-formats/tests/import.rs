@@ -271,3 +271,13 @@ fn other_text_is_refused() {
         assert!(import(text).is_err(), "{text}");
     }
 }
+
+#[test]
+fn yaml_words_are_not_booleans() {
+    let text = "openapi: 3.0.0\ninfo: {title: n}\nservers: [{url: http://h}]\npaths:\n  /x:\n    get:\n      summary: yes\n      parameters: [{name: n, in: query, required: true, example: no}]\n";
+    let found = harkara_formats::import(text).unwrap();
+    let v = harkara_formats::export_v21(&found.collections[0].0);
+    assert_eq!(v["info"]["name"], "n");
+    assert_eq!(v["item"][0]["name"], "yes");
+    assert_eq!(v["item"][0]["request"]["url"]["query"][0]["key"], "n");
+}

@@ -1,0 +1,15 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+body:
+  type: urlencoded
+  content:
+    - key: a
+      value: "1"
+    - key: b
+      value: "2"
+      disabled: true
+      description: x
+    - key: a
+      value: "3"
+order: 11000

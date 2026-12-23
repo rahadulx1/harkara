@@ -26,7 +26,7 @@ pub fn import(text: &str) -> Result<Import, ImportError> {
         Ok(v) => v,
         // For something that starts like JSON, the JSON error says more.
         Err(e) if text.starts_with(['{', '[']) => return Err(e.into()),
-        Err(_) => serde_saphyr::from_str(text).map_err(|_| ImportError::NotACollection)?,
+        Err(_) => crate::yaml(text).map_err(|_| ImportError::NotACollection)?,
     };
     if v["openapi"].is_string() || !v["swagger"].is_null() {
         return openapi::read(&v).finish();

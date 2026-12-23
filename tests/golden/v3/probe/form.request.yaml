@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+body:
+  type: formdata
+  content:
+    - type: text
+      key: a
+      value: "1"
+      contentType: x/y
+    - type: file
+      key: f
+      src: /a.txt
+    - type: file
+      key: g
+      src:
+        - /a
+        - /b
+    - type: text
+      key: d
+      value: "2"
+      disabled: true
+order: 12000

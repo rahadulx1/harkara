@@ -1,0 +1,7 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+body:
+  type: text
+  content: t
+order: 5000

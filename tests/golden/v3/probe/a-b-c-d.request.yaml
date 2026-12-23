@@ -1,0 +1,5 @@
+$kind: http-request
+name: a/b:c*?"<>|\d
+url: "{{h}}/x"
+method: POST
+order: 16000

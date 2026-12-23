@@ -1,0 +1,4 @@
+$kind: http-request
+url: http://a.test/s?x=y
+method: GET
+order: 2000

@@ -1,0 +1,5 @@
+$kind: http-request
+name: CON
+url: "{{h}}/x"
+method: POST
+order: 23000

@@ -1,0 +1,8 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{t}}"
+order: 27000

@@ -1,0 +1,7 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+body:
+  type: javascript
+  content: "1"
+order: 8000

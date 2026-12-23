@@ -1,0 +1,10 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+settings:
+  protocolVersion: http2
+  strictSSL: false
+  maxRedirects: 3
+  disabledSystemHeaders:
+    - user-agent
+order: 29000

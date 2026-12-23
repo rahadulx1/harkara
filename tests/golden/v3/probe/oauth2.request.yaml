@@ -1,0 +1,14 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+auth:
+  type: oauth2
+  credentials:
+    addTokenTo: header
+    accessToken: x
+    tokenRequestParams:
+      - key: a
+        value: b
+        enabled: true
+    useBrowser: true
+order: 28000

@@ -1,0 +1,11 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+body:
+  type: text
+  content: |2+
+      a
+
+    b  
+
+order: 10000

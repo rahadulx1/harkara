@@ -1,0 +1,5 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+examples: ./.resources/examples.resources/examples
+order: 33000

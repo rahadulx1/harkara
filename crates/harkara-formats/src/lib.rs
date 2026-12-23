@@ -7,12 +7,22 @@ pub mod docs;
 mod environment;
 mod import;
 mod postman;
+pub mod v3;
 
 pub use curl::encode_component;
 pub use data::parse_data;
 pub use environment::{is_disabled, Environment};
 pub use import::{import, Import};
 pub use postman::{export_v21, import_collection, V21_SCHEMA};
+
+/// Reads YAML 1.2, as Postman does. In the older version, `n` and `yes` were booleans.
+fn yaml(text: &str) -> Result<serde_json::Value, serde_saphyr::Error> {
+    let options = serde_saphyr::options! {
+        strict_booleans: true,
+        allow_numeric_underscores: false,
+    };
+    serde_saphyr::from_str_with_options(text, options)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {

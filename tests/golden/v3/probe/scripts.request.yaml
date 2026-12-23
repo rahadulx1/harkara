@@ -1,0 +1,17 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+scripts:
+  - type: beforeRequest
+    code: |-
+      a = 1
+      b
+    language: text/javascript
+  - type: afterResponse
+    code: |
+      pm.test("x")
+    language: text/javascript
+  - type: afterResponse
+    code: single
+    language: text/javascript
+order: 30000

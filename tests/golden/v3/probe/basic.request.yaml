@@ -1,0 +1,9 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+auth:
+  type: basic
+  credentials:
+    username: u
+    password: p
+order: 26000

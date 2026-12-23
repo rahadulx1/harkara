@@ -1,0 +1,15 @@
+$kind: collection
+description: fd
+scripts:
+  - type: http:beforeRequest
+    code: f
+    language: text/javascript
+auth:
+  - id: 7414ca94-7209-4455-97d1-98aac1efe800
+    type: apikey
+    name: apikey auth
+    credentials:
+      key: k
+      value: v
+      in: query
+order: 34000

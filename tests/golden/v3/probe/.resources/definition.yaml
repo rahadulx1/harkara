@@ -1,0 +1,31 @@
+$kind: collection
+id: 22222222-2222-4222-8222-222222222222
+name: Probe / one
+description: CD
+variables:
+  - key: h
+    value: http://x
+    secret: false
+  - key: n
+    value: "5"
+    secret: false
+  - key: dis
+    value: "1"
+    disabled: true
+    secret: false
+  - key: desc
+    value: "1"
+    secret: false
+  - key: sec
+    value: s
+    secret: false
+scripts:
+  - type: http:afterResponse
+    code: t()
+    language: text/javascript
+auth:
+  - id: c93f28ae-95c4-41a1-bda0-c9a080547591
+    type: bearer
+    name: bearer auth
+    credentials:
+      token: c

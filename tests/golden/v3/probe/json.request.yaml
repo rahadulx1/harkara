@@ -1,0 +1,8 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+body:
+  type: json
+  content: |
+    {"a": 1}
+order: 4000

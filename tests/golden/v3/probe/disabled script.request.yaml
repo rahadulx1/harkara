@@ -1,0 +1,7 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+scripts:
+  - type: afterResponse
+    code: x
+order: 32000

@@ -1,0 +1,7 @@
+$kind: http-request
+url: "{{h}}/x"
+method: POST
+body:
+  type: xml
+  content: <a/>
+order: 6000
