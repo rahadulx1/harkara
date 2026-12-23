@@ -1,0 +1,11 @@
+[package]
+name = "harkara-formats"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+harkara-model.workspace = true
+harkara-vars.workspace = true
+thiserror = "2.0.23"

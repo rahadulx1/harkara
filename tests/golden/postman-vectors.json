@@ -1,0 +1,653 @@
+{
+ "urls": [
+  {
+   "input": "http://localhost:3000/get",
+   "string": "http://localhost:3000/get",
+   "href": "http://localhost:3000/get",
+   "path": "/get",
+   "host": "localhost:3000",
+   "unencodedPath": "/get"
+  },
+  {
+   "input": "localhost:3000/get?a=b",
+   "string": "localhost:3000/get?a=b",
+   "href": "http://localhost:3000/get?a=b",
+   "path": "/get?a=b",
+   "host": "localhost:3000",
+   "unencodedPath": "/get?a=b"
+  },
+  {
+   "input": "example.com",
+   "string": "example.com",
+   "href": "http://example.com/",
+   "path": "/",
+   "host": "example.com",
+   "unencodedPath": "/"
+  },
+  {
+   "input": "HTTPS://EXAMPLE.com/A/b",
+   "string": "HTTPS://EXAMPLE.com/A/b",
+   "href": "https://example.com/A/b",
+   "path": "/A/b",
+   "host": "example.com",
+   "unencodedPath": "/A/b"
+  },
+  {
+   "input": "http://h/a b/c?x=1 2&y=ü",
+   "string": "http://h/a b/c?x=1 2&y=ü",
+   "href": "http://h/a%20b/c?x=1%202&y=%C3%BC",
+   "path": "/a%20b/c?x=1%202&y=%C3%BC",
+   "host": "h",
+   "unencodedPath": "/a b/c?x=1 2&y=ü"
+  },
+  {
+   "input": "http://h/a%20b?x=%20&y=%zz",
+   "string": "http://h/a%20b?x=%20&y=%zz",
+   "href": "http://h/a%20b?x=%20&y=%zz",
+   "path": "/a%20b?x=%20&y=%zz",
+   "host": "h",
+   "unencodedPath": "/a%20b?x=%20&y=%zz"
+  },
+  {
+   "input": "http://h/?",
+   "string": "http://h/?",
+   "href": "http://h/?",
+   "path": "/?",
+   "host": "h",
+   "unencodedPath": "/?"
+  },
+  {
+   "input": "http://h?",
+   "string": "http://h?",
+   "href": "http://h/?",
+   "path": "/?",
+   "host": "h",
+   "unencodedPath": "/?"
+  },
+  {
+   "input": "http://h/p?a",
+   "string": "http://h/p?a",
+   "href": "http://h/p?a",
+   "path": "/p?a",
+   "host": "h",
+   "unencodedPath": "/p?a"
+  },
+  {
+   "input": "http://h/p?a=&b&=c&&d=1",
+   "string": "http://h/p?a=&b&=c&&d=1",
+   "href": "http://h/p?a=&b&=c&&d=1",
+   "path": "/p?a=&b&=c&&d=1",
+   "host": "h",
+   "unencodedPath": "/p?a=&b&=c&&d=1"
+  },
+  {
+   "input": "http://u:p@h/x",
+   "string": "http://u:p@h/x",
+   "href": "http://u:p@h/x",
+   "path": "/x",
+   "host": "h",
+   "unencodedPath": "/x"
+  },
+  {
+   "input": "http://us er:p:w@h/x",
+   "string": "http://us er:p:w@h/x",
+   "href": "http://us%20er:p%3Aw@h/x",
+   "path": "/x",
+   "host": "h",
+   "unencodedPath": "/x"
+  },
+  {
+   "input": "http://h/{{v}}/x?q={{w}}",
+   "string": "http://h/{{v}}/x?q={{w}}",
+   "href": "http://h/%7B%7Bv%7D%7D/x?q={{w}}",
+   "path": "/%7B%7Bv%7D%7D/x?q={{w}}",
+   "host": "h",
+   "unencodedPath": "/{{v}}/x?q={{w}}"
+  },
+  {
+   "input": "{{base}}/users?page=1",
+   "string": "{{base}}/users?page=1",
+   "href": "http://{{base}}/users?page=1",
+   "path": "/users?page=1",
+   "host": "{{base}}",
+   "unencodedPath": "/users?page=1"
+  },
+  {
+   "input": "{{base_{{env}}}}/x",
+   "string": "{{base_{{env}}}}/x",
+   "href": "http://{{base_{{env}}}}/x",
+   "path": "/x",
+   "host": "{{base_{{env}}}}",
+   "unencodedPath": "/x"
+  },
+  {
+   "input": "http://h/a//b/../c/./d",
+   "string": "http://h/a//b/../c/./d",
+   "href": "http://h/a//b/../c/./d",
+   "path": "/a//b/../c/./d",
+   "host": "h",
+   "unencodedPath": "/a//b/../c/./d"
+  },
+  {
+   "input": "http://h/x?q=a#frag ment",
+   "string": "http://h/x?q=a#frag ment",
+   "href": "http://h/x?q=a#frag%20ment",
+   "path": "/x?q=a",
+   "host": "h",
+   "unencodedPath": "/x?q=a"
+  },
+  {
+   "input": "http://h/x?q=\"<>'",
+   "string": "http://h/x?q=\"<>'",
+   "href": "http://h/x?q=%22%3C%3E%27",
+   "path": "/x?q=%22%3C%3E%27",
+   "host": "h",
+   "unencodedPath": "/x?q=\"<>'"
+  },
+  {
+   "input": "http://[::1]:8080/x",
+   "string": "http://[::1]:8080/x",
+   "href": "http://[::1]:8080/x",
+   "path": "/x",
+   "host": "[::1]:8080",
+   "unencodedPath": "/x"
+  },
+  {
+   "input": "http:///h/x",
+   "string": "http://h/x",
+   "href": "http://h/x",
+   "path": "/x",
+   "host": "h",
+   "unencodedPath": "/x"
+  },
+  {
+   "input": "http:\\\\h\\p",
+   "string": "http://h/p",
+   "href": "http://h/p",
+   "path": "/p",
+   "host": "h",
+   "unencodedPath": "/p"
+  },
+  {
+   "input": "http://h/p?next=http://o/x?y=z",
+   "string": "http://h/p?next=http://o/x?y=z",
+   "href": "http://h/p?next=http://o/x?y=z",
+   "path": "/p?next=http://o/x?y=z",
+   "host": "h",
+   "unencodedPath": "/p?next=http://o/x?y=z"
+  },
+  {
+   "input": "http://h/a;b=c,d/e@f:g!$&'()*+",
+   "string": "http://h/a;b=c,d/e@f:g!$&'()*+",
+   "href": "http://h/a;b=c,d/e@f:g!$&'()*+",
+   "path": "/a;b=c,d/e@f:g!$&'()*+",
+   "host": "h",
+   "unencodedPath": "/a;b=c,d/e@f:g!$&'()*+"
+  },
+  {
+   "input": "http://h/`^|[]",
+   "string": "http://h/`^|[]",
+   "href": "http://h/%60^|[]",
+   "path": "/%60^|[]",
+   "host": "h",
+   "unencodedPath": "/`^|[]"
+  },
+  {
+   "input": "http://h/p?`^|[]{}\\",
+   "string": "http://h/p?`^|[]{}\\",
+   "href": "http://h/p?`^|[]{}\\",
+   "path": "/p?`^|[]{}\\",
+   "host": "h",
+   "unencodedPath": "/p?`^|[]{}\\"
+  },
+  {
+   "input": "http://বাংলা.com/বাংলা?ক=খ",
+   "string": "http://বাংলা.com/বাংলা?ক=খ",
+   "href": "http://xn--54b7fta0cc.com/%E0%A6%AC%E0%A6%BE%E0%A6%82%E0%A6%B2%E0%A6%BE?%E0%A6%95=%E0%A6%96",
+   "path": "/%E0%A6%AC%E0%A6%BE%E0%A6%82%E0%A6%B2%E0%A6%BE?%E0%A6%95=%E0%A6%96",
+   "host": "xn--54b7fta0cc.com",
+   "unencodedPath": "/বাংলা?ক=খ"
+  },
+  {
+   "input": "http://h/x?a=b+c%2B",
+   "string": "http://h/x?a=b+c%2B",
+   "href": "http://h/x?a=b+c%2B",
+   "path": "/x?a=b+c%2B",
+   "host": "h",
+   "unencodedPath": "/x?a=b+c%2B"
+  },
+  {
+   "input": "  http://h/lead",
+   "string": "http://h/lead",
+   "href": "http://h/lead",
+   "path": "/lead",
+   "host": "h",
+   "unencodedPath": "/lead"
+  },
+  {
+   "input": "http://h/{{a.b/c?d}}/y",
+   "string": "http://h/{{a.b/c?d}}/y",
+   "href": "http://h/%7B%7Ba.b/c%3Fd%7D%7D/y",
+   "path": "/%7B%7Ba.b/c%3Fd%7D%7D/y",
+   "host": "h",
+   "unencodedPath": "/{{a.b/c?d}}/y"
+  },
+  {
+   "input": "http://h:{{port}}/x",
+   "string": "http://h:{{port}}/x",
+   "href": "http://h:{{port}}/x",
+   "path": "/x",
+   "host": "h:{{port}}",
+   "unencodedPath": "/x"
+  },
+  {
+   "input": "http://h/x?tag=a&tag=b&tag=",
+   "string": "http://h/x?tag=a&tag=b&tag=",
+   "href": "http://h/x?tag=a&tag=b&tag=",
+   "path": "/x?tag=a&tag=b&tag=",
+   "host": "h",
+   "unencodedPath": "/x?tag=a&tag=b&tag="
+  },
+  {
+   "input": "ws://h/s",
+   "string": "ws://h/s",
+   "href": "ws://h/s",
+   "path": "/s",
+   "host": "h",
+   "unencodedPath": "/s"
+  },
+  {
+   "input": "http://h/x?a=1;b=2",
+   "string": "http://h/x?a=1;b=2",
+   "href": "http://h/x?a=1;b=2",
+   "path": "/x?a=1;b=2",
+   "host": "h",
+   "unencodedPath": "/x?a=1;b=2"
+  },
+  {
+   "input": "http://H.Com:80/",
+   "string": "http://H.Com:80/",
+   "href": "http://h.com:80/",
+   "path": "/",
+   "host": "h.com:80",
+   "unencodedPath": "/"
+  },
+  {
+   "input": "",
+   "string": "",
+   "href": "http:///",
+   "path": "/",
+   "host": "",
+   "unencodedPath": "/"
+  },
+  {
+   "input": "http://h/x?#",
+   "string": "http://h/x?#",
+   "href": "http://h/x?#",
+   "path": "/x?",
+   "host": "h",
+   "unencodedPath": "/x?"
+  },
+  {
+   "input": "http://h/🎉?e=🎉",
+   "string": "http://h/🎉?e=🎉",
+   "href": "http://h/%F0%9F%8E%89?e=%F0%9F%8E%89",
+   "path": "/%F0%9F%8E%89?e=%F0%9F%8E%89",
+   "host": "h",
+   "unencodedPath": "/🎉?e=🎉"
+  },
+  {
+   "input": {
+    "host": [
+     "h"
+    ],
+    "path": [
+     "users",
+     ":id",
+     "x"
+    ],
+    "variable": [
+     {
+      "key": "id",
+      "value": "4 2"
+     }
+    ]
+   },
+   "string": "h/users/4 2/x",
+   "href": "http://h/users/4%202/x",
+   "path": "/users/4%202/x",
+   "host": "h",
+   "unencodedPath": "/users/4 2/x"
+  },
+  {
+   "input": {
+    "protocol": "https",
+    "host": "api.h.com",
+    "path": "/a/b",
+    "port": "8443",
+    "query": [
+     {
+      "key": "a",
+      "value": "1"
+     },
+     {
+      "key": "b",
+      "value": "2",
+      "disabled": true
+     },
+     {
+      "key": "c",
+      "value": null
+     }
+    ]
+   },
+   "string": "https://api.h.com:8443/a/b?a=1&c",
+   "href": "https://api.h.com:8443/a/b?a=1&c",
+   "path": "/a/b?a=1&c",
+   "host": "api.h.com:8443",
+   "unencodedPath": "/a/b?a=1&c"
+  },
+  {
+   "input": {
+    "raw": "ignored",
+    "protocol": "http",
+    "host": [
+     "h"
+    ],
+    "path": [
+     "v",
+     ":file.json"
+    ],
+    "variable": [
+     {
+      "id": "file",
+      "value": "data",
+      "key": "file"
+     }
+    ]
+   },
+   "string": "http://h/v/data.json",
+   "href": "http://h/v/data.json",
+   "path": "/v/data.json",
+   "host": "h",
+   "unencodedPath": "/v/data.json"
+  },
+  {
+   "input": {
+    "host": [
+     "h"
+    ],
+    "path": [
+     "x"
+    ],
+    "query": [
+     {
+      "key": "a",
+      "value": "1",
+      "disabled": true
+     }
+    ]
+   },
+   "string": "h/x",
+   "href": "http://h/x",
+   "path": "/x",
+   "host": "h",
+   "unencodedPath": "/x"
+  },
+  {
+   "input": {
+    "host": [
+     "h"
+    ],
+    "path": [
+     "x"
+    ],
+    "query": [
+     {
+      "key": "a&b",
+      "value": "c&d=e#f"
+     }
+    ]
+   },
+   "string": "h/x?a%26b=c%26d=e%23f",
+   "href": "http://h/x?a%26b=c%26d=e%23f",
+   "path": "/x?a%26b=c%26d=e%23f",
+   "host": "h",
+   "unencodedPath": "/x?a%26b=c%26d=e%23f"
+  },
+  {
+   "input": {
+    "host": [
+     "h"
+    ],
+    "path": [
+     "x"
+    ],
+    "query": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   "string": "h/x?a=1&b=2",
+   "href": "http://h/x?a=1&b=2",
+   "path": "/x?a=1&b=2",
+   "host": "h",
+   "unencodedPath": "/x?a=1&b=2"
+  },
+  {
+   "input": {
+    "host": [
+     "h"
+    ],
+    "path": [
+     "x",
+     ":empty",
+     ":none"
+    ],
+    "variable": [
+     {
+      "key": "empty",
+      "value": ""
+     }
+    ]
+   },
+   "string": "h/x/:empty/:none",
+   "href": "http://h/x/:empty/:none",
+   "path": "/x/:empty/:none",
+   "host": "h",
+   "unencodedPath": "/x/:empty/:none"
+  },
+  {
+   "input": {
+    "host": [
+     "h"
+    ],
+    "path": [
+     ""
+    ],
+    "query": [],
+    "hash": "t"
+   },
+   "string": "h/#t",
+   "href": "http://h/#t",
+   "path": "/",
+   "host": "h",
+   "unencodedPath": "/"
+  }
+ ],
+ "resolve": [
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "",
+   "result": "http://u:p@h:81/a/b/c?q=1"
+  },
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "/x",
+   "result": "http://u:p@h:81/x"
+  },
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "x",
+   "result": "http://u:p@h:81/a/b/x"
+  },
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "../x",
+   "result": "http://u:p@h:81/a/b/../x"
+  },
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "?y=2",
+   "result": "http://u:p@h:81/a/b/c?y=2"
+  },
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "#f",
+   "result": "http://u:p@h:81/a/b/c?q=1#f"
+  },
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "//o/p",
+   "result": "http://o/p"
+  },
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "https://o/p",
+   "result": "https://o/p"
+  },
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "x?u=http://z",
+   "result": "http://u:p@h:81/a/b/x?u=http://z"
+  },
+  {
+   "base": "http://u:p@h:81/a/b/c?q=1#z",
+   "relative": "/a b",
+   "result": "http://u:p@h:81/a b"
+  }
+ ],
+ "variables": [
+  {
+   "key": "env",
+   "value": "dev"
+  },
+  {
+   "key": "base_dev",
+   "value": "http://d"
+  },
+  {
+   "key": "loop",
+   "value": "{{loop}}"
+  },
+  {
+   "key": "a",
+   "value": "{{b}}"
+  },
+  {
+   "key": "b",
+   "value": "{{a}}"
+  },
+  {
+   "key": "n",
+   "value": "x{{env}}"
+  },
+  {
+   "key": "num",
+   "value": 7
+  },
+  {
+   "key": "t",
+   "value": true
+  },
+  {
+   "key": "nul",
+   "value": null
+  },
+  {
+   "key": "e",
+   "value": ""
+  },
+  {
+   "key": "off",
+   "value": "1",
+   "disabled": true
+  },
+  {
+   "key": " sp ",
+   "value": "S"
+  },
+  {
+   "key": "obj",
+   "value": {
+    "q": 1
+   }
+  }
+ ],
+ "substitutions": [
+  {
+   "input": "{{env}}",
+   "output": "dev"
+  },
+  {
+   "input": "{{base_{{env}}}}/x",
+   "output": "http://d/x"
+  },
+  {
+   "input": "{{loop}}",
+   "output": "{{loop}}"
+  },
+  {
+   "input": "{{a}}",
+   "output": "{{b}}"
+  },
+  {
+   "input": "{{n}}{{n}}",
+   "output": "xdevxdev"
+  },
+  {
+   "input": "{{num}}-{{t}}",
+   "output": "7-true"
+  },
+  {
+   "input": "{{nul}}",
+   "output": "null"
+  },
+  {
+   "input": "[{{e}}]",
+   "output": "[]"
+  },
+  {
+   "input": "{{off}}",
+   "output": "{{off}}"
+  },
+  {
+   "input": "{{ sp }}",
+   "output": "S"
+  },
+  {
+   "input": "{{sp}}",
+   "output": "{{sp}}"
+  },
+  {
+   "input": "{{missing}} {{env}}",
+   "output": "{{missing}} dev"
+  },
+  {
+   "input": "{{}}",
+   "output": "{{}}"
+  },
+  {
+   "input": "{{{env}}}",
+   "output": "{dev}"
+  },
+  {
+   "input": "{ {env} }",
+   "output": "{ {env} }"
+  },
+  {
+   "input": "{{obj}}",
+   "output": "[object Object]"
+  }
+ ]
+}

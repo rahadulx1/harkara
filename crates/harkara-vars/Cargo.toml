@@ -1,0 +1,11 @@
+[package]
+name = "harkara-vars"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = "0.4.46"
+rand = "0.10.5"
+serde_json.workspace = true
+uuid = { version = "1.30.0", features = ["v4"] }

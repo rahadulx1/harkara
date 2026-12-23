@@ -1,0 +1,10 @@
+[package]
+name = "harkara-model"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+idna = "1.1.0"
+percent-encoding = "2.3.2"
+serde_json.workspace = true
