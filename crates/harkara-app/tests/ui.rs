@@ -1,0 +1,422 @@
+//! Drives the real window with clicks and keys against a real server.
+
+use echo_server::{start, Log};
+use gpui_kit::{
+    base::Root,
+    px, size,
+    test::{TestEventExt, TestQueryExt, TestWindowExt},
+    App, AppContext, Entity, MouseButton, TestAppContext, Window, WindowHandle,
+};
+use harkara_app::{Harkara, Launch};
+use serde_json::json;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+fn shortcut(keys: &str) -> String {
+    let key = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    keys.replace("secondary", key)
+}
+
+struct Ui<'a> {
+    cx: &'a mut TestAppContext,
+    window: WindowHandle<Root>,
+    app: Entity<Harkara>,
+}
+
+impl<'a> Ui<'a> {
+    fn open(cx: &'a mut TestAppContext, dir: &Path) -> Self {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            harkara_app::init(cx);
+        });
+        let mut app = None;
+        let launch = Launch {
+            database: dir.join("h.db"),
+        };
+        let window = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+            let view = cx.new(|cx| Harkara::new(launch, window, cx));
+            app = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let mut ui = Self {
+            cx,
+            window,
+            app: app.unwrap(),
+        };
+        ui.until("the window is ready", |w, _| w.try_find("send").is_some());
+        ui
+    }
+
+    fn act<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        let out = self.cx.update_window(self.window.into(), |_, w, cx| {
+            w.render_frame(cx);
+            let out = f(w, cx);
+            w.render_frame(cx);
+            out
+        });
+        self.cx.run_until_parked();
+        out.unwrap()
+    }
+
+    /// The backend runs in real time, so this waits in real time too.
+    fn until(&mut self, what: &str, mut ready: impl FnMut(&mut Window, &mut App) -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !self.act(&mut ready) {
+            assert!(Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn click(&mut self, id: &'static str) {
+        self.act(|w, cx| w.click(id, cx));
+    }
+
+    fn mouse(&mut self, label: &str, button: MouseButton) {
+        self.act(|w, cx| {
+            let at = w.find_by_label(label).bounds().center();
+            w.pointer_move(at, None, cx);
+            w.pointer_down(at, button, cx);
+            w.pointer_up(at, button, cx);
+        });
+    }
+
+    fn click_label(&mut self, label: &str) {
+        self.mouse(label, MouseButton::Left);
+    }
+
+    fn press(&mut self, key: &str) {
+        self.act(|w, cx| w.press(&shortcut(key), cx));
+    }
+
+    /// Replaces the text of an input.
+    fn fill(&mut self, id: &'static str, text: &str) {
+        self.act(|w, cx| {
+            w.click(id, cx);
+            w.press(&shortcut("secondary-a"), cx);
+            w.press("backspace", cx);
+            w.input(text, cx);
+        });
+    }
+
+    fn value(&mut self, id: &'static str) -> String {
+        self.act(|w, _| w.find(id).value().unwrap_or_default().to_owned())
+    }
+
+    fn has(&mut self, label: &str) -> bool {
+        self.act(|w, _| !w.find_all_by_label(label).is_empty())
+    }
+
+    fn wait_for(&mut self, label: &str) {
+        self.until(label, |w, _| !w.find_all_by_label(label).is_empty());
+    }
+
+    fn send(&mut self) {
+        self.click("send");
+        self.until("the response arrives", |w, _| {
+            w.try_find("status").is_some()
+        });
+    }
+
+    fn import(&mut self, value: serde_json::Value) {
+        let app = self.app.clone();
+        self.act(|_, cx| app.update(cx, |a, _| a.import(value.to_string())));
+    }
+}
+
+fn server() -> (tokio::runtime::Runtime, String, Log) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (host, log) = runtime.block_on(start());
+    (runtime, host, log)
+}
+
+fn collection(host: &str) -> serde_json::Value {
+    json!({"info": {"name": "Shop", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "variable": [{"key": "base", "value": format!("http://{host}")}],
+        "item": [
+            {"name": "Users", "item": [{"name": "List users", "request": {"method": "GET", "url": "{{base}}/users?page=1"},
+                "event": [{"listen": "test", "script": {"exec": ["pm.test('is ok', () => pm.response.to.have.status(200)); pm.test('is bad', () => pm.expect(1).to.eql(2)); console.log('from script')"]}}]}]},
+            {"name": "Create order", "request": {"method": "POST", "url": "{{base}}/orders"}}]})
+}
+
+#[gpui_kit::test]
+fn a_typed_request_is_sent_and_its_response_shown(cx: &mut TestAppContext) {
+    let (_rt, host, log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.fill("url", &format!("http://{host}/hello?a=1"));
+    ui.press("enter");
+    ui.until("the response arrives", |w, _| {
+        w.try_find("status").is_some()
+    });
+    ui.act(|w, _| assert_eq!(w.find("status").label(), Some("Status 200 OK")));
+    assert_eq!(log.lock().unwrap()[0].path, "/hello?a=1");
+    let body = ui.act(|w, _| w.find_by_label("Response body").value().map(str::to_owned));
+    assert!(body.unwrap().contains("\"path\": \"/hello?a=1\""));
+    ui.click("response-headers");
+    ui.wait_for("Content-Type: application/json");
+    ui.click("side-history");
+    ui.wait_for(&format!("GET http://{host}/hello?a=1"));
+}
+
+#[gpui_kit::test]
+fn url_and_params_follow_each_other(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.fill("url", "http://h/?a=1&b=2");
+    let params = |ui: &mut Ui| {
+        ui.act(|w, _| {
+            let text = |l: &str| {
+                w.find_all_by_label(l)
+                    .iter()
+                    .map(|e| e.value().unwrap_or_default().to_owned())
+                    .collect::<Vec<_>>()
+            };
+            (text("Key"), text("Value"))
+        })
+    };
+    assert_eq!(
+        params(&mut ui),
+        (
+            vec!["a".into(), "b".into(), String::new()],
+            vec!["1".into(), "2".into(), String::new()]
+        )
+    );
+    ui.act(|w, cx| {
+        let at = w.find_all_by_label("Key")[2].bounds().center();
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+        w.input("c", cx);
+    });
+    assert_eq!(ui.value("url"), "http://h/?a=1&b=2&c=");
+    // Typing into the last line adds a new empty one.
+    assert_eq!(params(&mut ui).0.len(), 4);
+}
+
+#[gpui_kit::test]
+fn a_collection_request_runs_its_scripts(cx: &mut TestAppContext) {
+    let (_rt, host, log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(collection(&host));
+    ui.wait_for("Collection Shop");
+    assert!(!ui.has("GET List users"), "folders start closed");
+    ui.click_label("Folder Users");
+    ui.click_label("GET List users");
+    ui.until("the tab opens", |w, _| {
+        w.find("url").value() == Some("{{base}}/users?page=1")
+    });
+    ui.send();
+    assert_eq!(log.lock().unwrap()[0].path, "/users?page=1");
+    ui.click("response-tests");
+    ui.wait_for("Passed: is ok");
+    assert!(ui.has("Failed: is bad"));
+    ui.press("secondary-alt-c");
+    ui.wait_for("log from script");
+}
+
+#[gpui_kit::test]
+fn edits_are_saved_to_the_collection(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(collection("h"));
+    ui.wait_for("POST Create order");
+    ui.click_label("POST Create order");
+    ui.until("the tab opens", |w, _| {
+        w.find("url").value() == Some("{{base}}/orders")
+    });
+    ui.fill("url", "{{base}}/orders/v2");
+    ui.wait_for("Create order, unsaved");
+    ui.press("secondary-s");
+    ui.until("saved", |w, _| {
+        w.find_all_by_label("Create order, unsaved").is_empty()
+    });
+    let store = harkara_store::Store::open(&dir.path().join("h.db")).unwrap();
+    ui.until("stored", |_, _| {
+        store.search("orders/v2", 5).unwrap().len() == 1
+    });
+}
+
+#[gpui_kit::test]
+fn a_new_request_is_saved_into_a_chosen_collection(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(collection("h"));
+    ui.wait_for("Collection Shop");
+    ui.fill("url", "http://h/new");
+    ui.press("secondary-s");
+    ui.wait_for("Save request");
+    ui.fill("save-name", "Brand new");
+    ui.click_label("Save in Shop");
+    ui.wait_for("GET Brand new");
+    ui.until("the tab is linked", |w, _| {
+        !w.find_all_by_label("Brand new").is_empty()
+    });
+}
+
+#[gpui_kit::test]
+fn tabs_open_close_and_come_back_with_unsaved_edits(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.fill("url", "http://one");
+    ui.press("secondary-t");
+    assert_eq!(ui.value("url"), "");
+    ui.fill("url", "http://two");
+    ui.press("secondary-t");
+    ui.fill("url", "http://three");
+    ui.press("secondary-w");
+    assert_eq!(ui.value("url"), "http://two");
+    let app = ui.app.clone();
+    ui.act(|_, cx| app.update(cx, |a, cx| a.save_tabs(cx)));
+    // A crash would leave exactly this: the database without a clean exit.
+    let store = harkara_store::Store::open(&dir.path().join("h.db")).unwrap();
+    let workspace = store.workspaces().unwrap()[0].id.clone();
+    ui.until("autosave", |_, _| {
+        store.tabs(&workspace).unwrap().len() == 2
+    });
+    let copy = tempfile::tempdir().unwrap();
+    for name in ["h.db", "h.db-wal"] {
+        let _ = std::fs::copy(dir.path().join(name), copy.path().join(name));
+    }
+    let mut ui = Ui::open(ui.cx, copy.path());
+    assert_eq!(ui.value("url"), "http://two");
+    ui.press("ctrl-shift-tab");
+    assert_eq!(ui.value("url"), "http://one");
+}
+
+#[gpui_kit::test]
+fn the_chosen_environment_is_used_and_suggested(cx: &mut TestAppContext) {
+    let (_rt, host, log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(
+        json!({"name": "Local", "values": [{"key": "server", "value": format!("http://{host}")}]}),
+    );
+    ui.click("side-environments");
+    ui.wait_for("Environment Local");
+    ui.click("environment");
+    ui.click_label("Local");
+    ui.fill("url", "{{ser");
+    ui.wait_for("Variable server");
+    ui.press("enter");
+    assert_eq!(ui.value("url"), "{{server}}");
+    ui.act(|w, cx| w.input("/env", cx));
+    ui.wait_for(&format!("server = http://{host}"));
+    ui.send();
+    assert_eq!(log.lock().unwrap()[0].path, "/env");
+}
+
+#[gpui_kit::test]
+fn an_environment_can_be_edited(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(json!({"name": "Local", "values": [{"key": "a", "value": "1"}]}));
+    ui.click("side-environments");
+    ui.wait_for("Environment Local");
+    ui.click_label("Environment Local");
+    ui.wait_for("Shared value");
+    ui.act(|w, cx| {
+        let at = w.find_all_by_label("Local value")[0].bounds().center();
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+        w.input("mine", cx);
+    });
+    let store = harkara_store::Store::open(&dir.path().join("h.db")).unwrap();
+    let workspace = store.workspaces().unwrap()[0].id.clone();
+    let id = store.environments(&workspace).unwrap()[0].id.clone();
+    ui.until("stored", |_, _| {
+        store.environment_local(&id).unwrap().get("a") == Some(&json!("mine"))
+    });
+    assert_eq!(
+        store.environment(&id).unwrap().to_value()["values"][0]["value"],
+        "1"
+    );
+}
+
+#[gpui_kit::test]
+fn a_curl_command_can_be_pasted_and_copied(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.act(|w, cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            "curl -X PUT http://h/x -H 'X-A: 1' -d body".into(),
+        ));
+        w.click("url", cx);
+        w.press(&shortcut("secondary-v"), cx);
+    });
+    assert_eq!(ui.value("url"), "http://h/x");
+    ui.act(|w, _| assert_eq!(w.find("method").label(), Some("Method PUT")));
+    ui.press("secondary-alt-shift-c");
+    let text = ui
+        .act(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
+        .unwrap();
+    assert!(
+        text.starts_with("curl") && text.contains("http://h/x") && text.contains("X-A: 1"),
+        "{text}"
+    );
+}
+
+#[gpui_kit::test]
+fn search_opens_a_request(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(collection("h"));
+    ui.wait_for("Collection Shop");
+    ui.press("secondary-k");
+    ui.wait_for("Search requests");
+    ui.act(|w, cx| w.input("list us", cx));
+    ui.wait_for("Result List users");
+    ui.press("enter");
+    ui.until("the tab opens", |w, _| {
+        w.find("url").value() == Some("{{base}}/users?page=1")
+    });
+}
+
+#[gpui_kit::test]
+fn a_failed_request_explains_itself_and_can_be_cancelled(cx: &mut TestAppContext) {
+    let (_rt, host, _) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.fill("url", &format!("http://{host}/delay/60000"));
+    ui.click("send");
+    ui.until("cancel is offered", |w, _| {
+        w.find("send").label() == Some("Cancel")
+    });
+    ui.click("send");
+    ui.wait_for("Could not send the request: cancelled");
+    ui.act(|w, _| assert_eq!(w.find("send").label(), Some("Send")));
+}
+
+#[gpui_kit::test]
+fn ten_thousand_requests_only_draw_the_visible_rows(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let items: Vec<_> = (0..10_000)
+        .map(|i| json!({"name": format!("r{i}"), "request": "http://h"}))
+        .collect();
+    ui.import(json!({"info": {"name": "Big", "schema": "v2.1.0"}, "item": items}));
+    ui.wait_for("GET r0");
+    let rows = ui.act(|w, _| {
+        w.elements()
+            .iter()
+            .filter(|e| e.label().is_some_and(|l| l.starts_with("GET r")))
+            .count()
+    });
+    assert!(rows > 5 && rows < 100, "{rows} rows were drawn");
+}
+
+#[gpui_kit::test]
+fn turning_off_certificate_checks_shows_a_warning(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    assert!(!ui.has("Certificate checks are off"));
+    ui.click("settings");
+    ui.click("verify-tls");
+    ui.wait_for("Certificate checks are off");
+}

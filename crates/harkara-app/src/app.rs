@@ -1,0 +1,982 @@
+//! The main window: top bar, sidebar, tabs and console.
+
+use crate::{
+    action_button, method_color,
+    request::{RequestEvent, RequestTab},
+    table::{Table, TableEvent, TableKind},
+    CloseTab, CopyAsCurl, Import, NewTab, NextTab, PreviousTab, SaveRequest, Search, SendRequest,
+    ToggleConsole,
+};
+use futures_util::StreamExt;
+use gpui_kit::{
+    assets::IconName,
+    base::TestSupportExt,
+    component::{
+        button::{Button, ButtonVariants},
+        input::{Input, InputEvent, InputState},
+        menu::{DropdownMenu, PopupMenuItem},
+        resizable::{h_resizable, resizable_panel, v_resizable},
+        ActiveTheme, Sizable, Theme, ThemeMode, WindowExt,
+    },
+    div,
+    prelude::*,
+    px, uniform_list, AnyElement, ClipboardItem, Context, Entity, FocusHandle, Role,
+    ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window,
+};
+use harkara_desk::{
+    backend::{Backend, CollectionTree, Command, EnvironmentRow, Event, Ready},
+    draft::{Draft, Row},
+};
+use harkara_store::{HistoryEntry, Named};
+use serde_json::{json, Value};
+use std::{collections::HashSet, path::PathBuf, time::Duration};
+
+/// Unsaved work is stored this long after the last change.
+const AUTOSAVE: Duration = Duration::from_millis(400);
+/// Older console lines are dropped.
+const CONSOLE_LINES: usize = 5000;
+
+pub struct Launch {
+    pub database: PathBuf,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Side {
+    Collections,
+    Environments,
+    History,
+}
+
+pub(crate) enum Content {
+    Request(Entity<RequestTab>),
+    Environment(EnvironmentTab),
+}
+
+pub(crate) struct EnvironmentTab {
+    pub id: String,
+    name: Entity<InputState>,
+    table: Entity<Table>,
+    /// Values as loaded. A number stays a number unless its text changes.
+    loaded: Vec<EnvironmentRow>,
+}
+
+pub(crate) struct Tab {
+    pub id: u64,
+    pub content: Content,
+    _changes: Vec<Subscription>,
+}
+
+struct ConsoleLine {
+    level: String,
+    text: String,
+}
+
+pub struct Harkara {
+    pub(crate) backend: Option<Backend>,
+    ready: bool,
+    pub(crate) collections: Vec<CollectionTree>,
+    /// Closed collections and open folders.
+    pub(crate) closed: HashSet<String>,
+    pub(crate) open: HashSet<String>,
+    pub(crate) environments: Vec<Named>,
+    environment: Option<String>,
+    pub(crate) history: Vec<HistoryEntry>,
+    pub(crate) side: Side,
+    pub(crate) side_scroll: UniformListScrollHandle,
+    pub(crate) tabs: Vec<Tab>,
+    active: usize,
+    next_tab: u64,
+    console: Vec<ConsoleLine>,
+    console_open: bool,
+    console_scroll: UniformListScrollHandle,
+    pub(crate) settings: Value,
+    pub(crate) palette: Option<Entity<crate::dialogs::Palette>>,
+    focus: FocusHandle,
+    autosave: Option<Task<()>>,
+    _tasks: Vec<Subscription>,
+}
+
+/// The text of a variable's value in the environment table.
+fn shown(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn environment_table_rows(rows: &[EnvironmentRow]) -> Vec<Row> {
+    let row = |r: &EnvironmentRow| {
+        let mut row = Row::new(&r.key, &shown(&r.shared));
+        row.description = r.local.as_ref().map(shown).unwrap_or_default();
+        row.enabled = r.enabled;
+        row.file = r.secret;
+        row
+    };
+    rows.iter().map(row).collect()
+}
+
+impl Harkara {
+    pub fn new(launch: Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (backend, mut events) = Backend::start(launch.database);
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(event) = events.next().await {
+                // Handle everything that is waiting, so a burst causes one redraw.
+                let mut batch = vec![event];
+                while let Ok(event) = events.try_recv() {
+                    batch.push(event);
+                }
+                let handled = this.update_in(cx, |this, window, cx| {
+                    for event in batch {
+                        this.event(event, window, cx);
+                    }
+                    cx.notify();
+                });
+                if handled.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let quit = cx.on_app_quit(|this, cx| {
+            this.save_tabs(cx);
+            // Waits until everything is written.
+            this.backend = None;
+            async {}
+        });
+        Self {
+            backend: Some(backend),
+            ready: false,
+            collections: vec![],
+            closed: HashSet::new(),
+            open: HashSet::new(),
+            environments: vec![],
+            environment: None,
+            history: vec![],
+            side: Side::Collections,
+            side_scroll: UniformListScrollHandle::new(),
+            tabs: vec![],
+            active: 0,
+            next_tab: 1,
+            console: vec![],
+            console_open: false,
+            console_scroll: UniformListScrollHandle::new(),
+            settings: json!({}),
+            palette: None,
+            focus: cx.focus_handle(),
+            autosave: None,
+            _tasks: vec![quit],
+        }
+    }
+
+    pub(crate) fn send(&self, command: Command) {
+        if let Some(backend) = &self.backend {
+            backend.send(command);
+        }
+    }
+
+    /// Imports the text of a collection or environment file.
+    pub fn import(&mut self, text: String) {
+        self.send(Command::Import(text));
+    }
+
+    fn event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::Ready(ready) => self.start(ready, window, cx),
+            Event::Collections(c) => self.collections = c,
+            Event::Environments(e) => {
+                self.environments = e;
+                let exists = |id: &String| self.environments.iter().any(|e| e.id == *id);
+                self.environment = self.environment.take().filter(exists);
+                self.ask_variables(cx);
+            }
+            Event::History(h) => self.history = h,
+            Event::Imported { name, report } => {
+                if report.warnings.is_empty() {
+                    let n = report.requests;
+                    let text = match n {
+                        0 => format!("Imported {name}"),
+                        n => format!("Imported {name} with {n} requests"),
+                    };
+                    window.push_notification(text, cx);
+                } else {
+                    self.show_report(name, report, window, cx);
+                }
+            }
+            Event::Opened { item_id, item } => {
+                self.open_request(Some(item_id), Draft::from_item(&item), window, cx);
+            }
+            Event::Added { tab, item_id } => {
+                if let Some(request) = self.request(tab) {
+                    request.update(cx, |t, cx| t.saved(item_id, cx));
+                    self.changed(cx);
+                    self.ask_variables(cx);
+                }
+            }
+            Event::Found { text, hits } => {
+                if let Some(palette) = &self.palette {
+                    palette.update(cx, |p, cx| p.show(&text, hits, cx));
+                }
+            }
+            Event::Log { level, text, .. } => self.log(level, text),
+            Event::Sent { tab, outcome } => {
+                for x in &outcome.execution.exchanges {
+                    let ms = x.timing.total.as_millis();
+                    self.log(
+                        "request".into(),
+                        format!("{} {} → {} ({ms} ms)", x.method, x.url, x.status),
+                    );
+                }
+                for e in &outcome.execution.script_errors {
+                    self.log(
+                        "error".into(),
+                        format!("{} in {}: {}", e.name, e.script, e.message),
+                    );
+                }
+                if let Some(e) = &outcome.execution.request_error {
+                    self.log("error".into(), e.clone());
+                }
+                if let Some(request) = self.request(tab) {
+                    request.update(cx, |t, cx| t.show(outcome, window, cx));
+                }
+                self.ask_variables(cx);
+            }
+            Event::Variables { tab, variables } => {
+                if let Some(request) = self.request(tab) {
+                    request.update(cx, |t, cx| t.set_variables(variables, cx));
+                }
+            }
+            Event::EnvironmentOpened { id, name, rows } => {
+                self.show_environment(id, name, rows, window, cx);
+            }
+            Event::Notice { error, text } => {
+                if error {
+                    self.log("error".into(), text.clone());
+                }
+                window.push_notification(text, cx);
+            }
+        }
+    }
+
+    fn log(&mut self, level: String, text: String) {
+        // Each line of the list has the same height.
+        for line in text.lines() {
+            let text = line.to_owned();
+            self.console.push(ConsoleLine {
+                level: level.clone(),
+                text,
+            });
+        }
+        if self.console.len() > CONSOLE_LINES {
+            self.console.drain(..self.console.len() - CONSOLE_LINES);
+        }
+        self.console_scroll
+            .scroll_to_item(self.console.len().saturating_sub(1), ScrollStrategy::Bottom);
+    }
+
+    fn start(&mut self, ready: Ready, window: &mut Window, cx: &mut Context<Self>) {
+        self.collections = ready.collections;
+        self.environments = ready.environments;
+        self.history = ready.history;
+        self.settings = ready.settings;
+        self.environment = self.settings["environment"].as_str().map(str::to_owned);
+        self.environment = self
+            .environment
+            .take()
+            .filter(|id| self.environments.iter().any(|e| e.id == *id));
+        self.apply_theme(window, cx);
+        let mut active = 0;
+        for saved in &ready.tabs {
+            if saved["active"] == true {
+                active = self.tabs.len();
+            }
+            let draft = Draft::restore(&saved["original"], &saved["draft"]);
+            let item = saved["item"].as_str().map(str::to_owned);
+            self.add_request(item, draft, window, cx);
+        }
+        if self.tabs.is_empty() {
+            self.add_request(None, Draft::from_item(&Value::Null), window, cx);
+        }
+        self.ready = true;
+        self.activate(active, window, cx);
+    }
+
+    pub(crate) fn apply_theme(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.settings["theme"].as_str() {
+            Some("light") => Theme::change(ThemeMode::Light, Some(window), cx),
+            Some("dark") => Theme::change(ThemeMode::Dark, Some(window), cx),
+            _ => Theme::sync_system_appearance(Some(window), cx),
+        }
+    }
+
+    pub(crate) fn change_setting(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
+        self.settings[key] = value;
+        self.send(Command::SaveSettings(self.settings.clone()));
+        cx.notify();
+    }
+
+    fn request(&self, id: u64) -> Option<Entity<RequestTab>> {
+        self.tabs
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| match &t.content {
+                Content::Request(r) => Some(r.clone()),
+                Content::Environment(_) => None,
+            })
+    }
+
+    pub(crate) fn active_request(&self) -> Option<(u64, Entity<RequestTab>)> {
+        let id = self.tabs.get(self.active)?.id;
+        self.request(id).map(|r| (id, r))
+    }
+
+    fn add_request(
+        &mut self,
+        item_id: Option<String>,
+        draft: Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.next_tab;
+        self.next_tab += 1;
+        let tab = cx.new(|cx| RequestTab::new(item_id, draft, window, cx));
+        let changes = cx.subscribe(&tab, move |this, tab, event, cx| match event {
+            RequestEvent::Changed => this.changed(cx),
+            RequestEvent::Send => {
+                let tab = tab.read(cx);
+                this.send(Command::Send {
+                    tab: id,
+                    item_id: tab.item_id.clone(),
+                    item: tab.draft.to_item(),
+                    environment: this.environment.clone(),
+                });
+            }
+            RequestEvent::Cancel => this.send(Command::Cancel(id)),
+        });
+        self.tabs.push(Tab {
+            id,
+            content: Content::Request(tab),
+            _changes: vec![changes],
+        });
+    }
+
+    pub(crate) fn open_request(
+        &mut self,
+        item_id: Option<String>,
+        draft: Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same = |t: &Tab| match &t.content {
+            Content::Request(r) => item_id.is_some() && r.read(cx).item_id == item_id,
+            Content::Environment(_) => false,
+        };
+        if let Some(index) = self.tabs.iter().position(same) {
+            self.activate(index, window, cx);
+            return;
+        }
+        // An untouched new tab is replaced.
+        if let Some((_, r)) = self.active_request() {
+            if r.read(cx).is_empty() {
+                self.tabs.remove(self.active);
+            }
+        }
+        self.add_request(item_id, draft, window, cx);
+        self.activate(self.tabs.len() - 1, window, cx);
+        self.changed(cx);
+    }
+
+    fn show_environment(
+        &mut self,
+        id: String,
+        name: String,
+        rows: Vec<EnvironmentRow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same = |t: &Tab| matches!(&t.content, Content::Environment(e) if e.id == id);
+        if let Some(index) = self.tabs.iter().position(same) {
+            self.tabs.remove(index);
+            if self.active > index {
+                self.active -= 1;
+            }
+        }
+        let tab_id = self.next_tab;
+        self.next_tab += 1;
+        let title = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Name")
+                .default_value(name)
+        });
+        let table_rows = environment_table_rows(&rows);
+        let table = cx.new(|cx| Table::new(TableKind::Environment, &table_rows, window, cx));
+        let changes = vec![
+            cx.subscribe(&title, move |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.save_environment(tab_id, cx);
+                }
+            }),
+            cx.subscribe(&table, move |this, _, event, cx| {
+                if matches!(event, TableEvent::Changed) {
+                    this.save_environment(tab_id, cx);
+                }
+            }),
+        ];
+        self.tabs.push(Tab {
+            id: tab_id,
+            content: Content::Environment(EnvironmentTab {
+                id,
+                name: title,
+                table,
+                loaded: rows,
+            }),
+            _changes: changes,
+        });
+        self.activate(self.tabs.len() - 1, window, cx);
+    }
+
+    fn save_environment(&mut self, tab: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab) else {
+            return;
+        };
+        let Content::Environment(e) = &tab.content else {
+            return;
+        };
+        let keep = |old: Option<&Value>, text: &str| match old {
+            Some(v) if shown(v) == text => v.clone(),
+            _ => text.into(),
+        };
+        let row = |r: Row| {
+            let old = e.loaded.iter().find(|o| o.key == r.key);
+            let old_local = old.and_then(|o| o.local.as_ref());
+            let hidden = old_local.is_some_and(Value::is_null);
+            EnvironmentRow {
+                shared: keep(old.map(|o| &o.shared), &r.value),
+                local: (hidden || !r.description.is_empty())
+                    .then(|| keep(old_local, &r.description)),
+                secret: r.file,
+                enabled: r.enabled,
+                key: r.key,
+            }
+        };
+        let rows = e.table.read(cx).rows().into_iter().map(row).collect();
+        let name = e.name.read(cx).value().to_string();
+        self.send(Command::SaveEnvironment {
+            id: e.id.clone(),
+            name,
+            rows,
+        });
+    }
+
+    pub(crate) fn set_environment(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.environment = id;
+        self.change_setting("environment", json!(self.environment), cx);
+        self.ask_variables(cx);
+    }
+
+    /// Refreshes the variables the active request can use.
+    fn ask_variables(&self, cx: &mut Context<Self>) {
+        if let Some((tab, request)) = self.active_request() {
+            self.send(Command::Variables {
+                tab,
+                item_id: request.read(cx).item_id.clone(),
+                environment: self.environment.clone(),
+            });
+        }
+    }
+
+    fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.active = index.min(self.tabs.len().saturating_sub(1));
+        match self.active_request() {
+            Some((_, request)) => request.update(cx, |t, cx| t.focus(window, cx)),
+            None => self.focus.focus(window, cx),
+        }
+        self.ask_variables(cx);
+        self.changed(cx);
+    }
+
+    fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        if let Content::Request(request) = &tab.content {
+            let request = request.read(cx);
+            if request.is_changed() && !request.is_empty() && request.item_id.is_some() {
+                let title = request.title();
+                self.confirm_close(tab.id, title, window, cx);
+                return;
+            }
+        }
+        self.remove_tab(index, window, cx);
+    }
+
+    pub(crate) fn close_by_id(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.iter().position(|t| t.id == id) {
+            self.remove_tab(index, window, cx);
+        }
+    }
+
+    fn remove_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.tabs.remove(index);
+        self.send(Command::Cancel(tab.id));
+        if self.tabs.is_empty() {
+            self.add_request(None, Draft::from_item(&Value::Null), window, cx);
+        }
+        let active = if self.active > index || self.active == self.tabs.len() {
+            self.active.saturating_sub(1)
+        } else {
+            self.active
+        };
+        self.activate(active, window, cx);
+    }
+
+    /// Stores the tabs soon.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        if self.ready {
+            self.autosave = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(AUTOSAVE).await;
+                let _ = this.update(cx, |this, cx| this.save_tabs(cx));
+            }));
+        }
+        cx.notify();
+    }
+
+    /// Stores the open requests with their unsaved edits now.
+    pub fn save_tabs(&mut self, cx: &mut Context<Self>) {
+        if !self.ready {
+            return;
+        }
+        let mut out = vec![];
+        for (i, tab) in self.tabs.iter().enumerate() {
+            if let Content::Request(request) = &tab.content {
+                let request = request.read(cx);
+                out.push(json!({
+                    "item": request.item_id,
+                    "original": request.draft.original(),
+                    "draft": request.draft.to_item(),
+                    "active": i == self.active,
+                }));
+            }
+        }
+        self.send(Command::SaveTabs(out));
+    }
+
+    pub(crate) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, request)) = self.active_request() else {
+            return;
+        };
+        let item_id = request.read(cx).item_id.clone();
+        match item_id {
+            Some(item_id) => {
+                let item = request.read(cx).draft.to_item();
+                self.send(Command::Save {
+                    item_id: item_id.clone(),
+                    item,
+                });
+                request.update(cx, |t, cx| t.saved(item_id, cx));
+                self.changed(cx);
+            }
+            None => self.ask_where_to_save(id, request, window, cx),
+        }
+    }
+
+    fn copy_as_curl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, request)) = self.active_request() {
+            let text = request.read(cx).to_curl();
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            window.push_notification("Copied as cURL", cx);
+        }
+    }
+
+    fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self
+            .environments
+            .iter()
+            .find(|e| Some(&e.id) == self.environment.as_ref());
+        let label = current.map_or("No environment".into(), |e| e.name.clone());
+        let app = cx.entity().downgrade();
+        let environments = self.environments.clone();
+        let environment = Button::new("environment")
+            .small()
+            .label(label.clone())
+            .accessibility_label(format!("Environment: {label}"))
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                let choices = std::iter::once((None, "No environment".to_owned()));
+                let named = environments
+                    .iter()
+                    .map(|e| (Some(e.id.clone()), e.name.clone()));
+                for (id, name) in choices.chain(named) {
+                    let app = app.clone();
+                    menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                        let _ = app.update(cx, |a, cx| a.set_environment(id.clone(), cx));
+                    }));
+                }
+                menu
+            });
+        let insecure = self.settings["verifyTls"] == false;
+        let theme = cx.theme();
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .h(px(40.))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(div().child("Harkara"))
+            .child(
+                Button::new("import")
+                    .small()
+                    .icon(IconName::Import)
+                    .label("Import")
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_import(window, cx))),
+            )
+            .child(div().flex_1())
+            .when(insecure, |d| {
+                d.child(
+                    div()
+                        .id("insecure")
+                        .test_support()
+                        .aria_label("Certificate checks are off")
+                        .px_2()
+                        .rounded(theme.radius)
+                        .bg(theme.danger)
+                        .text_color(theme.danger_foreground)
+                        .text_xs()
+                        .child("Certificate checks are off"),
+                )
+            })
+            .child(
+                Button::new("search")
+                    .small()
+                    .icon(IconName::Search)
+                    .label("Search")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
+            )
+            .child(environment)
+            .child(
+                action_button("settings", IconName::Settings, "Settings")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+            )
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                let (title, method, changed) = match &tab.content {
+                    Content::Request(r) => {
+                        let r = r.read(cx);
+                        (
+                            r.title(),
+                            r.draft.method.clone(),
+                            r.is_changed() && !r.is_empty(),
+                        )
+                    }
+                    Content::Environment(e) => {
+                        (e.name.read(cx).value().to_string(), String::new(), false)
+                    }
+                };
+                let label = if changed {
+                    format!("{title}, unsaved")
+                } else {
+                    title.clone()
+                };
+                let active = index == self.active;
+                div()
+                    .id(("tab", tab.id))
+                    .test_support()
+                    .role(Role::Tab)
+                    .aria_label(SharedString::from(label))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pl_3()
+                    .pr_1()
+                    .h_full()
+                    .max_w(px(220.))
+                    .flex_none()
+                    .border_r_1()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .bg(if active {
+                        theme.background
+                    } else {
+                        theme.tab_bar
+                    })
+                    .text_color(if active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(method_color(&method, cx))
+                            .child(method),
+                    )
+                    .child(div().truncate().child(title))
+                    .when(changed, |d| {
+                        d.child(
+                            div()
+                                .size(px(6.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(theme.warning),
+                        )
+                    })
+                    .child(
+                        Button::new(("close", tab.id))
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::X)
+                            .accessibility_label("Close tab")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close(index, window, cx);
+                            })),
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.activate(index, window, cx)),
+                    )
+            })
+            .collect();
+        div()
+            .flex()
+            .h(px(34.))
+            .bg(theme.tab_bar)
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .id("tabs")
+                    .flex()
+                    .h_full()
+                    .overflow_x_scroll()
+                    .children(tabs),
+            )
+            .child(
+                div().px_1().flex().items_center().child(
+                    action_button("new-tab", IconName::Plus, "New request")
+                        .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))),
+                ),
+            )
+    }
+
+    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_request(None, Draft::from_item(&Value::Null), window, cx);
+        self.activate(self.tabs.len() - 1, window, cx);
+    }
+
+    fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.tabs.get(self.active).map(|t| &t.content) {
+            Some(Content::Request(request)) => request.clone().into_any_element(),
+            Some(Content::Environment(e)) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .p_3()
+                        .child(div().w(px(320.)).child(Input::new(&e.name).aria_label("Environment name")))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Shared values are exported. Local values stay on this computer and win."),
+                        ),
+                )
+                .child(div().id("environment-table").flex_1().min_h_0().overflow_y_scroll().child(e.table.clone()))
+                .into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn render_console(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let app = cx.entity();
+        let (error, warning, muted) = (theme.danger, theme.warning, theme.muted_foreground);
+        let lines = uniform_list("console-lines", self.console.len(), move |range, _, cx| {
+            let console = &app.read(cx).console;
+            range
+                .filter_map(|i| console.get(i).map(|l| (i, l)))
+                .map(|(i, line)| {
+                    let color = match line.level.as_str() {
+                        "error" => error,
+                        "warn" => warning,
+                        _ => muted,
+                    };
+                    div()
+                        .id(("log", i))
+                        .test_support()
+                        .aria_label(SharedString::from(format!("{} {}", line.level, line.text)))
+                        .flex()
+                        .gap_3()
+                        .px_3()
+                        .h(px(20.))
+                        .whitespace_nowrap()
+                        .child(
+                            div()
+                                .w(px(52.))
+                                .flex_none()
+                                .text_color(color)
+                                .child(line.level.clone()),
+                        )
+                        .child(line.text.clone())
+                })
+                .collect()
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .h(px(28.))
+                    .text_xs()
+                    .child("Console")
+                    .child(
+                        Button::new("clear-console")
+                            .xsmall()
+                            .ghost()
+                            .label("Clear")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.console.clear();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                lines
+                    .track_scroll(&self.console_scroll)
+                    .flex_1()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_size(px(12.)),
+            )
+    }
+
+    fn render_bottom_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .h(px(28.))
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.status_bar)
+            .child(
+                Button::new("console")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Terminal)
+                    .label("Console")
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_console(cx))),
+            )
+            .child(
+                Button::new("clear-cookies")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Cookie)
+                    .label("Clear cookies")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.send(Command::ClearCookies);
+                        window.push_notification("Cookies cleared", cx);
+                    })),
+            )
+    }
+
+    fn toggle_console(&mut self, cx: &mut Context<Self>) {
+        self.console_open = !self.console_open;
+        cx.notify();
+    }
+
+    fn step_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let index = (self.active as isize + by).rem_euclid(self.tabs.len().max(1) as isize);
+        self.activate(index as usize, window, cx);
+    }
+}
+
+impl Render for Harkara {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Without a focused element, shortcuts would not reach this view.
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
+        let theme = cx.theme();
+        let frame = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .text_sm()
+            .track_focus(&self.focus);
+        if !self.ready {
+            return frame;
+        }
+        let main = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_tabs(cx))
+            .child(div().flex_1().min_h_0().child(self.render_content(cx)));
+        let work = h_resizable("main-split")
+            .child(
+                resizable_panel()
+                    .size(px(280.))
+                    .size_range(px(180.)..px(560.))
+                    .child(self.render_sidebar(cx)),
+            )
+            .child(resizable_panel().child(main));
+        let middle = match self.console_open {
+            true => v_resizable("console-split")
+                .child(resizable_panel().child(work))
+                .child(
+                    resizable_panel()
+                        .size(px(180.))
+                        .child(self.render_console(cx)),
+                )
+                .into_any_element(),
+            false => work.into_any_element(),
+        };
+        frame
+            .on_action(cx.listener(|this, _: &SendRequest, _, cx| {
+                if let Some((_, request)) = this.active_request() {
+                    request.update(cx, |t, cx| t.send(cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SaveRequest, window, cx| this.save(window, cx)))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &CloseTab, window, cx| this.close(this.active, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &Search, window, cx| this.open_palette(window, cx)))
+            .on_action(cx.listener(|this, _: &Import, window, cx| this.ask_import(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleConsole, _, cx| this.toggle_console(cx)))
+            .on_action(
+                cx.listener(|this, _: &CopyAsCurl, window, cx| this.copy_as_curl(window, cx)),
+            )
+            .child(self.render_top_bar(cx))
+            .child(div().flex_1().min_h_0().child(middle))
+            .child(self.render_bottom_bar(cx))
+    }
+}

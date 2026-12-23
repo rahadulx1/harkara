@@ -202,6 +202,33 @@ impl Row {
     }
 }
 
+/// `key:value` lines, with `//` before disabled ones.
+pub fn bulk_text(rows: &[Row]) -> String {
+    let used = rows.iter().filter(|r| !r.is_blank());
+    let line = |r: &Row| {
+        let off = if r.enabled { "" } else { "//" };
+        format!("{off}{}:{}", r.key, r.value)
+    };
+    used.map(line).collect::<Vec<_>>().join("\n")
+}
+
+pub fn parse_bulk(text: &str) -> Vec<Row> {
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines
+        .map(|line| {
+            let (enabled, line) = match line.strip_prefix("//") {
+                Some(l) => (false, l),
+                None => (true, line),
+            };
+            let (key, value) = line.split_once(':').unwrap_or((line, ""));
+            Row {
+                enabled,
+                ..Row::new(key.trim(), value.trim())
+            }
+        })
+        .collect()
+}
+
 /// Query parameters of a URL as rows. `?a` keeps its missing value in the source.
 fn query_rows(url: &Url) -> Vec<Row> {
     let empty = |p: &harkara_model::url::Param| {
@@ -375,6 +402,26 @@ impl Draft {
         };
         draft.sync_path_variables(&url);
         draft
+    }
+
+    /// A draft with unsaved edits, from what was saved and the edited item.
+    pub fn restore(original: &Value, edited: &Value) -> Self {
+        let mut draft = Self::from_item(edited);
+        draft.original = original.clone();
+        draft
+    }
+
+    /// The item as it was last saved.
+    pub fn original(&self) -> &Value {
+        &self.original
+    }
+
+    /// Takes over a name that was saved elsewhere.
+    pub fn rename_saved(&mut self, name: &str) {
+        self.name = name.into();
+        if self.original.is_object() {
+            self.original["name"] = name.into();
+        }
     }
 
     /// The item with the edits applied.

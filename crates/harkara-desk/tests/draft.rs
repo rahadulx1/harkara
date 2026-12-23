@@ -175,3 +175,31 @@ fn a_pasted_curl_command_fills_the_request() {
         (vec!["a=1".into()], "X-A", "r")
     );
 }
+
+#[test]
+fn a_restored_draft_still_knows_what_was_saved() {
+    let saved = json!({"name": "r", "request": {"method": "GET", "url": "http://h"}});
+    let mut d = Draft::from_item(&saved);
+    d.set_url("http://other");
+    let again = Draft::restore(d.original(), &d.to_item());
+    assert!(again.is_changed());
+    assert_eq!(
+        (again.url.as_str(), again.original()),
+        ("http://other", &saved)
+    );
+    assert!(!Draft::restore(&saved, &saved).is_changed());
+}
+
+#[test]
+fn renaming_elsewhere_keeps_other_edits_unsaved() {
+    let mut d = draft("http://h");
+    d.rename_saved("new");
+    assert!(!d.is_changed());
+    d.set_url("http://x");
+    d.rename_saved("newer");
+    assert!(d.is_changed());
+    assert_eq!(
+        (d.to_item()["name"].as_str(), d.original()["name"].as_str()),
+        (Some("newer"), Some("newer"))
+    );
+}
