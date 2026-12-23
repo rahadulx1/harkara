@@ -1,7 +1,7 @@
 use crate::{
     body::{Body, Decoder},
     connect::{each_chunk, Stream},
-    find, Error, Exchange, Request,
+    find, Error, EventSink, Exchange, Request,
 };
 use bytes::Bytes;
 use h2::client::SendRequest;
@@ -34,6 +34,7 @@ pub(crate) async fn run(
     sender: SendRequest<Bytes>,
     request: &Request,
     exchange: &mut Exchange,
+    events: Option<&EventSink>,
 ) -> Result<Body, Error> {
     let start = Instant::now();
     let url = &request.url;
@@ -85,7 +86,7 @@ pub(crate) async fn run(
             .collect();
 
         let start = Instant::now();
-        let mut decoder = Decoder::new(exchange.header("content-encoding"))?;
+        let mut decoder = Decoder::new(exchange, events)?;
         let mut body = response.into_body();
         let mut size = 0;
         while let Some(chunk) = body.data().await {

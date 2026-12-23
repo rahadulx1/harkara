@@ -9,11 +9,14 @@ mod cookies;
 mod h1;
 mod h2_client;
 mod multipart;
+mod sse;
 mod tls;
 
 pub use body::Body;
+pub use connect::{Io, Stream};
 pub use cookies::{Cookie, CookieJar};
 pub use multipart::Multipart;
+pub use sse::{EventSink, ServerEvent};
 
 use connect::{Connection, Pool};
 use harkara_model::url::{resolve_relative, Url, WireUrl};
@@ -184,6 +187,7 @@ pub struct Settings {
     pub timeout: Option<Duration>,
     /// Keeps connections apart from all others. For logins that belong to a connection, as in NTLM.
     pub private_connection: Option<String>,
+    pub on_event: Option<EventSink>,
 }
 
 impl Default for Settings {
@@ -203,6 +207,7 @@ impl Default for Settings {
             omit_host: false,
             timeout: None,
             private_connection: None,
+            on_event: None,
         }
     }
 }
@@ -339,6 +344,12 @@ impl Client {
         }
     }
 
+    /// Opens a connection to the host of an `http` or `https` address, for protocols that take it
+    /// over. Proxy, certificates and addresses are handled as for requests.
+    pub async fn open(&self, url: &WireUrl, settings: &Settings) -> Result<Stream, Error> {
+        self.pool.raw(url, settings).await
+    }
+
     async fn follow(
         &self,
         mut request: Request,
@@ -427,7 +438,7 @@ impl Client {
         loop {
             let connection = self.pool.get(url, s).await?;
             let reused = connection.reused;
-            match self.exchange(connection, request, &headers, start).await {
+            match self.exchange(connection, request, &headers, start, s).await {
                 Err(Error::Incomplete | Error::Io(_)) if reused && repeatable => continue,
                 other => return other,
             }
@@ -440,6 +451,7 @@ impl Client {
         request: &Request,
         headers: &Headers,
         start: Instant,
+        s: &Settings,
     ) -> Result<(Exchange, Body), Error> {
         let mut exchange = Exchange {
             method: request.method.clone(),
@@ -456,7 +468,9 @@ impl Client {
             reused: connection.reused,
             tls: connection.tls.clone(),
         };
-        let body = connection.run(&self.pool, request, &mut exchange).await?;
+        let body = connection
+            .run(&self.pool, request, &mut exchange, s.on_event.as_ref())
+            .await?;
         exchange.timing.total = start.elapsed();
         Ok((exchange, body))
     }

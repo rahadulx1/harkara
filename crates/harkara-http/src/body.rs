@@ -1,4 +1,4 @@
-use crate::Error;
+use crate::{sse, Error, EventSink, Exchange};
 use memmap2::Mmap;
 use std::io::{self, Write};
 use std::ops::Deref;
@@ -44,10 +44,14 @@ impl Deref for Body {
 pub(crate) struct Spool {
     memory: Vec<u8>,
     file: Option<NamedTempFile>,
+    events: Option<sse::Parser>,
 }
 
 impl Write for Spool {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if let Some(e) = &mut self.events {
+            e.push(data);
+        }
         if self.file.is_none() && self.memory.len() + data.len() > MEMORY_LIMIT {
             let mut file = NamedTempFile::new()?;
             file.write_all(&std::mem::take(&mut self.memory))?;
@@ -90,8 +94,17 @@ pub(crate) enum Decoder {
 }
 
 impl Decoder {
-    pub fn new(encoding: Option<&str>) -> Result<Self, Error> {
-        let spool = Spool::default();
+    /// `events` hears about the events in the body, if it has any.
+    pub fn new(exchange: &Exchange, events: Option<&EventSink>) -> Result<Self, Error> {
+        let encoding = exchange.header("content-encoding");
+        let kind = exchange.header("content-type").unwrap_or_default();
+        let kind = kind.split(';').next().unwrap_or_default().trim();
+        let spool = Spool {
+            events: events
+                .filter(|_| kind.eq_ignore_ascii_case("text/event-stream"))
+                .map(|e| sse::Parser::new(e.clone())),
+            ..Spool::default()
+        };
         Ok(
             match encoding
                 .unwrap_or_default()

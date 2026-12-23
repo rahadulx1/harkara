@@ -9,19 +9,23 @@ use harkara_engine::{
     run, send_item, RunEvent, RunOptions, Session,
 };
 use harkara_formats::docs;
-use harkara_http::ClientCert;
+use harkara_http::{ClientCert, EventSink};
 use harkara_mock::{
     capture::{self, Authority, Captured},
     Mock, Served,
 };
 use harkara_model::Collection;
+use harkara_protocols::{mqtt, socketio, websocket, Command as Channelled, Data, Event};
 use harkara_vars::{Scope, ScopeKind};
 use report::Report;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 use terminal::{console, printable, Terminal};
 
@@ -40,6 +44,8 @@ struct Cli {
 enum Command {
     /// Send one request and print the response body
     Send(Box<SendArgs>),
+    /// Open a WebSocket, Socket.IO or MQTT connection. Lines you type are sent as messages
+    Connect(Box<ConnectArgs>),
     /// Run a collection and its tests
     Run(Box<RunArgs>),
     /// Run a collection with many users at once and measure response times
@@ -50,6 +56,41 @@ enum Command {
     Capture(CaptureArgs),
     /// Write documentation of a collection
     Docs(DocsArgs),
+}
+
+#[derive(Args)]
+struct ConnectArgs {
+    /// ws://, wss://, mqtt:// or mqtts:// address, or http(s):// with --socketio
+    url: String,
+    #[command(flatten)]
+    common: Common,
+    /// Speak Socket.IO. The path of the address is the namespace
+    #[arg(long)]
+    socketio: bool,
+    /// Header, as "Name: value"
+    #[arg(short = 'H', long)]
+    header: Vec<String>,
+    /// Login data for Socket.IO, as JSON
+    #[arg(long, value_name = "JSON", requires = "socketio")]
+    auth: Option<String>,
+    /// User and password for MQTT, as user:password
+    #[arg(short, long)]
+    user: Option<String>,
+    /// Client id for MQTT
+    #[arg(long, value_name = "ID", default_value = "")]
+    client_id: String,
+    /// MQTT topic to receive. Can be repeated
+    #[arg(short, long, value_name = "TOPIC")]
+    subscribe: Vec<String>,
+    /// Topic (MQTT) or event name (Socket.IO) of the messages to send
+    #[arg(long, value_name = "NAME")]
+    to: Option<String>,
+    /// Send this message, before those from the input. Can be repeated
+    #[arg(short, long, value_name = "TEXT")]
+    message: Vec<String>,
+    /// Stay connected this long after the input ends, in milliseconds
+    #[arg(long, value_name = "MS", default_value_t = 1000)]
+    wait: u64,
 }
 
 #[derive(Args)]
@@ -274,6 +315,7 @@ struct RunArgs {
 async fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Send(a) => send(*a).await,
+        Command::Connect(a) => connect(*a).await,
         Command::Run(a) => run_collection(*a).await,
         Command::Load(a) => load(*a).await,
         Command::Mock(a) => mock(a).await,
@@ -334,10 +376,8 @@ fn ad_hoc(a: &SendArgs) -> Result<Collection, String> {
         .unwrap_or(if a.data.is_some() { "POST" } else { "GET" });
     let mut headers = vec![];
     for h in &a.header {
-        let (k, v) = h
-            .split_once(':')
-            .ok_or_else(|| format!("\"{h}\" is not a header; use \"Name: value\""))?;
-        headers.push(json!({"key": k.trim(), "value": v.trim()}));
+        let (k, v) = input::header(h)?;
+        headers.push(json!({"key": k, "value": v}));
     }
     let body = a.data.as_deref().map(|d| match d.strip_prefix('@') {
         Some(file) => json!({"mode": "file", "file": {"src": file}}),
@@ -375,6 +415,13 @@ async fn send(a: SendArgs) -> Result<bool, String> {
             a.target
         ));
     }
+    let live = Arc::new(AtomicBool::new(false));
+    let seen = live.clone();
+    session.settings.on_event = Some(EventSink::new(move |e| {
+        seen.store(true, Ordering::Relaxed);
+        let lines: String = e.data.lines().map(|l| format!("data: {l}\n")).collect();
+        let _ = print(&format!("event: {}\n{lines}\n", e.event));
+    }));
     let mut response = None;
     let mut emit = |e: RunEvent| match e {
         RunEvent::Response(r) => response = Some(r),
@@ -408,7 +455,10 @@ async fn send(a: SendArgs) -> Result<bool, String> {
                 }
                 writeln!(out)?;
             }
-            out.write_all(&r.body)?;
+            // Events were already printed when they arrived.
+            if !live.load(Ordering::Relaxed) {
+                out.write_all(&r.body)?;
+            }
             out.flush()
         };
         // A closed pipe, as in `harkara send ... | head`, is not a failure.
@@ -418,6 +468,91 @@ async fn send(a: SendArgs) -> Result<bool, String> {
         }
     }
     Ok(execution.failures() == 0)
+}
+
+async fn connect(a: ConnectArgs) -> Result<bool, String> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let session = session(&a.common)?;
+    let settings = session.settings.connection();
+    let url = session.variables.resolve(&a.url);
+    let mut channel = if url.starts_with("mqtt") {
+        let login = a.user.as_deref();
+        let options = mqtt::Options {
+            client_id: a.client_id,
+            login: login
+                .map(|u| u.split_once(':').unwrap_or((u, "")))
+                .map(|(u, p)| (u.into(), p.into())),
+            ..Default::default()
+        };
+        mqtt::open(&session.client, &url, &settings, options).await?
+    } else {
+        let mut request = harkara_http::Request::new("GET", &url);
+        for h in &a.header {
+            let (k, v) = input::header(h)?;
+            request
+                .headers
+                .push((k.into(), session.variables.resolve(v)));
+        }
+        if a.socketio {
+            let auth = a.auth.as_deref().map(serde_json::from_str).transpose();
+            let auth = auth.map_err(|e| format!("--auth is not JSON: {e}"))?;
+            socketio::open(&session.client, request, &settings, auth).await?
+        } else {
+            websocket::open(&session.client, request, &settings).await?
+        }
+    };
+    let message = |t: String| Channelled::Message {
+        name: a.to.clone(),
+        data: Data::Text(t),
+    };
+    let first = a.subscribe.iter().cloned().map(Channelled::Subscribe);
+    let first: Vec<_> = first
+        .chain(a.message.iter().cloned().map(message))
+        .collect();
+    for c in first {
+        let _ = channel.commands.send(c).await;
+    }
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut until: Option<tokio::time::Instant> = None;
+    loop {
+        tokio::select! {
+            event = channel.events.recv() => match event {
+                Some(Event::Opened(_)) => {
+                    eprintln!("Connected to {}", printable(&url));
+                }
+                Some(Event::Message { name, data }) => {
+                    let data = match &data {
+                        Data::Text(t) => printable(t).to_string(),
+                        Data::Binary(b) => format!("({} bytes that are not text)", b.len()),
+                    };
+                    let name = name.map(|n| format!("{}\t", printable(&n))).unwrap_or_default();
+                    print(&format!("{name}{data}\n"))?;
+                }
+                Some(Event::Notice(n)) => eprintln!("{}", printable(&n)),
+                Some(Event::Closed { reason, error }) => {
+                    eprintln!("{}", printable(&reason));
+                    return Ok(!error);
+                }
+                None => return Ok(true),
+            },
+            line = lines.next_line(), if until.is_none() => match line.map_err(|e| e.to_string())? {
+                Some(line) => {
+                    let _ = channel.commands.send(message(line)).await;
+                }
+                None => until = Some(tokio::time::Instant::now() + Duration::from_millis(a.wait)),
+            },
+            _ = tokio::time::sleep_until(until.unwrap_or_else(tokio::time::Instant::now)), if until.is_some() => {
+                let _ = channel.commands.send(Channelled::Close).await;
+                // Nothing more to send. Only the goodbye is left.
+                while let Some(e) = channel.events.recv().await {
+                    if let Event::Closed { error, .. } = e {
+                        return Ok(!error);
+                    }
+                }
+                return Ok(true);
+            }
+        }
+    }
 }
 
 async fn run_collection(a: RunArgs) -> Result<bool, String> {

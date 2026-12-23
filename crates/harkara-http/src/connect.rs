@@ -1,6 +1,6 @@
 use crate::{
-    body::Body, h1::H1, h2_client, tls, Error, Exchange, HttpVersion, Payload, Proxy, Request,
-    Settings, Timing,
+    body::Body, h1::H1, h2_client, tls, Error, EventSink, Exchange, HttpVersion, Payload, Proxy,
+    Request, Settings, Timing,
 };
 use base64::{prelude::BASE64_STANDARD, Engine};
 use bytes::Bytes;
@@ -14,9 +14,10 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
-pub(crate) trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
+/// A connection to a server, encrypted or not.
+pub trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
-pub(crate) type Stream = Box<dyn Io>;
+pub type Stream = Box<dyn Io>;
 
 const IDLE_LIMIT: Duration = Duration::from_secs(60);
 const IDLE_PER_HOST: usize = 8;
@@ -57,6 +58,15 @@ pub(crate) struct Connection {
     pub tls: Option<String>,
 }
 
+struct Dialed {
+    stream: Stream,
+    use_h2: bool,
+    forward_proxy: Option<Proxy>,
+    timing: Timing,
+    remote: Option<SocketAddr>,
+    tls: Option<String>,
+}
+
 struct Idle {
     connection: Connection,
     since: Instant,
@@ -78,6 +88,14 @@ fn bypassed(proxy: &Proxy, host: &str) -> bool {
 
 impl Pool {
     pub async fn get(&self, url: &WireUrl, s: &Settings) -> Result<Connection, Error> {
+        let (port, key, proxy) = Self::key(url, s)?;
+        match self.take(&key) {
+            Some(c) => Ok(c),
+            None => self.open(url, port, key, proxy, s).await,
+        }
+    }
+
+    fn key<'a>(url: &WireUrl, s: &'a Settings) -> Result<(u16, Key, Option<&'a Proxy>), Error> {
         let secure = url.scheme == "https";
         let port = match &url.port {
             Some(p) => p.parse().map_err(|_| Error::InvalidUrl(url.href.clone()))?,
@@ -102,10 +120,7 @@ impl Pool {
             version: s.version,
             private: s.private_connection.clone(),
         };
-        match self.take(&key) {
-            Some(c) => Ok(c),
-            None => self.open(url, port, key, proxy, s).await,
-        }
+        Ok((port, key, proxy))
     }
 
     fn take(&self, key: &Key) -> Option<Connection> {
@@ -147,6 +162,17 @@ impl Pool {
         Ok(config)
     }
 
+    /// A new connection for a protocol that takes it over. A proxy only passes the bytes on.
+    pub async fn raw(&self, url: &WireUrl, s: &Settings) -> Result<Stream, Error> {
+        let s = Settings {
+            version: HttpVersion::Http1,
+            ..s.clone()
+        };
+        let (port, key, proxy) = Self::key(url, &s)?;
+        let dialed = self.dial(url, port, &key, proxy, &s, true).await?;
+        Ok(dialed.stream)
+    }
+
     async fn open(
         &self,
         url: &WireUrl,
@@ -155,6 +181,32 @@ impl Pool {
         proxy: Option<&Proxy>,
         s: &Settings,
     ) -> Result<Connection, Error> {
+        let d = self.dial(url, port, &key, proxy, s, false).await?;
+        let wire = if d.use_h2 {
+            Wire::H2(h2_client::handshake(d.stream).await?)
+        } else {
+            Wire::H1(H1::new(d.stream))
+        };
+        Ok(Connection {
+            wire,
+            key,
+            forward_proxy: d.forward_proxy,
+            timing: d.timing,
+            remote: d.remote,
+            reused: false,
+            tls: d.tls,
+        })
+    }
+
+    async fn dial(
+        &self,
+        url: &WireUrl,
+        port: u16,
+        key: &Key,
+        proxy: Option<&Proxy>,
+        s: &Settings,
+        always_tunnel: bool,
+    ) -> Result<Dialed, Error> {
         let mut timing = Timing::default();
         let (host, dial_port) = match proxy {
             Some(p) => {
@@ -188,7 +240,7 @@ impl Pool {
         let mut forward_proxy = proxy.cloned();
         let mut tls_version = None;
         let mut use_h2 = false;
-        if let Some(tls_key) = &key.tls {
+        if key.tls.is_some() || always_tunnel {
             if let Some(p) = forward_proxy.take() {
                 let target = format!(
                     "{}:{port}",
@@ -198,6 +250,8 @@ impl Pool {
                     .tunnel(&target, proxy_authorization(&p))
                     .await?;
             }
+        }
+        if let Some(tls_key) = &key.tls {
             let start = Instant::now();
             let failed = |source| Error::Tls {
                 host: url.host.clone(),
@@ -218,18 +272,12 @@ impl Pool {
         } else if s.version == HttpVersion::Http2 {
             use_h2 = true;
         }
-        let wire = if use_h2 {
-            Wire::H2(h2_client::handshake(stream).await?)
-        } else {
-            Wire::H1(H1::new(stream))
-        };
-        Ok(Connection {
-            wire,
-            key,
+        Ok(Dialed {
+            stream,
+            use_h2,
             forward_proxy,
             timing,
             remote,
-            reused: false,
             tls: tls_version,
         })
     }
@@ -284,6 +332,7 @@ impl Connection {
         pool: &Pool,
         request: &Request,
         exchange: &mut Exchange,
+        events: Option<&EventSink>,
     ) -> Result<Body, Error> {
         let body = match &mut self.wire {
             Wire::H1(h1) => {
@@ -296,7 +345,7 @@ impl Connection {
                             .push(("Proxy-Authorization".into(), value));
                     }
                 }
-                let (body, reusable) = h1.run(&target, &request.payload, exchange).await?;
+                let (body, reusable) = h1.run(&target, &request.payload, exchange, events).await?;
                 if !reusable {
                     return Ok(body);
                 }
@@ -316,7 +365,7 @@ impl Connection {
                     tls: self.tls.clone(),
                 };
                 pool.put(copy);
-                return h2_client::run(sender, request, exchange).await;
+                return h2_client::run(sender, request, exchange, events).await;
             }
         };
         pool.put(self);

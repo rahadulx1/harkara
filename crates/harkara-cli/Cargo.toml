@@ -15,10 +15,11 @@ harkara-formats = { version = "0.1.0", path = "../harkara-formats" }
 harkara-http = { version = "0.1.0", path = "../harkara-http" }
 harkara-mock = { version = "0.1.0", path = "../harkara-mock" }
 harkara-model.workspace = true
+harkara-protocols = { version = "0.1.0", path = "../harkara-protocols" }
 harkara-vars.workspace = true
 serde_json.workspace = true
 time = { version = "0.3", features = ["formatting"] }
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true, features = ["signal", "io-std"] }
 uuid = "1.30.0"
 
 [dev-dependencies]

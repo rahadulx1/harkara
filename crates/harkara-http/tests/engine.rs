@@ -652,3 +652,58 @@ async fn an_address_cannot_add_headers() {
     assert!(matches!(send(r).await, Err(Error::InvalidUrl(_))));
     assert!(log.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn server_events_are_reported_while_the_response_is_open() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = listener.local_addr().unwrap();
+    let (go_on, wait) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        let _ = s.read(&mut [0; 4096]).await;
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n";
+        s.write_all(head).await.unwrap();
+        s.write_all(b"\xef\xbb\xbf: comment\r\nid: 7\r\nevent: tick\r\ndata: on")
+            .await
+            .unwrap();
+        s.write_all(b"e\r\ndata:two\r\n\r\n").await.unwrap();
+        // The rest only comes once the first event was reported.
+        wait.await.unwrap();
+        s.write_all(b"data: last\r\rdata: unfinished")
+            .await
+            .unwrap();
+    });
+    let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let settings = Settings {
+        on_event: Some(harkara_http::EventSink::new(move |e| {
+            let _ = sender.send(e);
+        })),
+        ..Default::default()
+    };
+    let client = Client::new();
+    let request = client.send(get(&format!("http://{a}/")), &settings, None);
+    let check = async {
+        let first = events.recv().await.unwrap();
+        assert_eq!(
+            (first.id.as_str(), first.event.as_str(), first.data.as_str()),
+            ("7", "tick", "one\ntwo")
+        );
+        go_on.send(()).unwrap();
+        let second = events.recv().await.unwrap();
+        assert_eq!(
+            (
+                second.id.as_str(),
+                second.event.as_str(),
+                second.data.as_str()
+            ),
+            ("7", "message", "last")
+        );
+    };
+    let both = async { tokio::join!(request, check) };
+    let (r, ()) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("events arrive early");
+    assert!(r.unwrap().body.ends_with(b"unfinished"));
+    assert!(events.try_recv().is_err());
+}

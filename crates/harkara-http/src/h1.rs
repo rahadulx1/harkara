@@ -1,7 +1,7 @@
 use crate::{
     body::{Body, Decoder},
     connect::{each_chunk, Stream},
-    find, Error, Exchange, Headers, Payload,
+    find, Error, EventSink, Exchange, Headers, Payload,
 };
 use bytes::{Buf, BytesMut};
 use std::{pin::pin, time::Instant};
@@ -83,6 +83,7 @@ impl H1 {
         target: &str,
         payload: &Payload,
         exchange: &mut Exchange,
+        events: Option<&EventSink>,
     ) -> Result<(Body, bool), Error> {
         let mut text = format!("{} {target} HTTP/1.1\r\n", exchange.method);
         for (k, v) in &exchange.request_headers {
@@ -127,7 +128,7 @@ impl H1 {
             writer.lock().await.flush().await?;
             Ok::<_, Error>(())
         });
-        let mut read = pin!(self.input.response(exchange));
+        let mut read = pin!(self.input.response(exchange, events));
         let (mut sent, mut write_error) = (false, None);
         loop {
             tokio::select! {
@@ -151,7 +152,11 @@ impl Input {
     }
 
     /// Reads a response into the exchange.
-    async fn response(&mut self, exchange: &mut Exchange) -> Result<(Body, bool), Error> {
+    async fn response(
+        &mut self,
+        exchange: &mut Exchange,
+        events: Option<&EventSink>,
+    ) -> Result<(Body, bool), Error> {
         let start = Instant::now();
         let head = self.head().await?;
         exchange.timing.wait = start.elapsed();
@@ -166,7 +171,7 @@ impl Input {
 
         let start = Instant::now();
         let framing = framing(exchange)?;
-        let mut decoder = Decoder::new(exchange.header("content-encoding"))?;
+        let mut decoder = Decoder::new(exchange, events)?;
         let mut size = 0u64;
         let mut reusable = head.minor == 1 && head.status != 101;
         match framing {

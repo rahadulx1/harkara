@@ -74,3 +74,11 @@ pub fn pair(s: &str) -> Result<(String, String), String> {
 pub fn data(path: &Path) -> Result<Vec<Value>, String> {
     parse_data(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))
 }
+
+/// Splits "Name: value".
+pub fn header(text: &str) -> Result<(&str, &str), String> {
+    let (k, v) = text
+        .split_once(':')
+        .ok_or_else(|| format!("\"{text}\" is not a header; use \"Name: value\""))?;
+    Ok((k.trim(), v.trim()))
+}

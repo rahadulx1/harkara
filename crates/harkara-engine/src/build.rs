@@ -23,6 +23,22 @@ pub struct Settings {
     pub approved_files: Option<Vec<String>>,
     /// Allow bodies to read files outside `working_dir`.
     pub allow_outside_files: bool,
+    /// Hears about server-sent events while their response is open.
+    pub on_event: Option<http::EventSink>,
+}
+
+impl Settings {
+    /// For connections of other protocols, which have no settings of their own.
+    pub fn connection(&self) -> http::Settings {
+        http::Settings {
+            verify_tls: self.verify_tls,
+            extra_ca_pem: self.extra_ca_pem.clone(),
+            client_certs: self.client_certs.clone(),
+            proxy: self.proxy.clone(),
+            timeout: self.request_timeout,
+            ..Default::default()
+        }
+    }
 }
 
 impl Default for Settings {
@@ -38,6 +54,7 @@ impl Default for Settings {
             working_dir: PathBuf::from("."),
             approved_files: None,
             allow_outside_files: true,
+            on_event: None,
         }
     }
 }
@@ -280,6 +297,7 @@ pub fn build(
         omit_host: disabled("host"),
         timeout: s.request_timeout,
         private_connection: None,
+        on_event: s.on_event.clone(),
     };
     let headers = headers.into_iter().map(|h| (h.key, h.value)).collect();
     Ok((
