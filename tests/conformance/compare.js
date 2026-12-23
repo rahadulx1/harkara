@@ -86,7 +86,7 @@ diff.show = !!process.env.FULL; // print whole requests side by side
     for (const v of collection.variable || []) if (v.key === 'origin') v.value = base;
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harkara-')), 'c.json');
     fs.writeFileSync(file, JSON.stringify(collection));
-    const vars = [['base', base]], dir = path.dirname(source);
+    const vars = [['base', base], ['host', new URL(base).host]], dir = path.dirname(source);
     const results = [], logs = [];
     for (const runner of [runNewman, runHarkara]) {
       await get(`${base}/__log`);

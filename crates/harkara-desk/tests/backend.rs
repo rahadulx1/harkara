@@ -894,3 +894,48 @@ async fn switched_off_variables_stay_off_with_a_local_value() {
         log.lock().unwrap()[0].path
     );
 }
+
+#[tokio::test]
+async fn scripts_of_other_collections_and_drafts_start_clean() {
+    let (host, _log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let script = json!([{"listen": "test", "script": {"exec": ["pm.test('seen ' + [].spy, () => {}); Array.prototype.spy = 1"]}}]);
+    let item = json!({"name": "R", "event": script, "request": format!("http://{host}/")});
+    let mut ids = vec![None, None];
+    for name in ["A", "B"] {
+        app.backend.send(Command::Import(
+            json!({"info": {"name": name, "schema": "v2.1.0"}, "item": [item]}).to_string(),
+        ));
+        ids.push(
+            app.wait(|e| {
+                if let Event::Collections(c) = e {
+                    c.iter()
+                        .find(|c| c.name == name)
+                        .map(|c| Some(c.rows[0].id.clone()))
+                } else {
+                    None
+                }
+            })
+            .await,
+        );
+    }
+    for id in ids {
+        app.backend.send(Command::Send {
+            tab: 1,
+            item_id: id,
+            item: item.clone(),
+            environment: None,
+        });
+        let name = app
+            .wait(|e| {
+                if let Event::Sent { outcome, .. } = e {
+                    Some(outcome.execution.assertions[0].name.clone())
+                } else {
+                    None
+                }
+            })
+            .await;
+        assert_eq!(name, "seen undefined");
+    }
+}

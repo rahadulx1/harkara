@@ -10,6 +10,8 @@
     "_exporter_id": "0"
   },
   "item": [
+    {"name": "Login in the URL", "request": {"method": "GET", "url": "http://bob:p%40ss@{{host}}/get"}},
+    {"name": "Login in the URL and in a header", "request": {"method": "GET", "header": [{"key": "Authorization", "value": "Own 1"}], "url": "http://bob:x@{{host}}/get"}},
     {
       "name": "String request",
       "request": "{{base}}/get"

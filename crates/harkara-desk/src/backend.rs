@@ -3,7 +3,7 @@
 use crate::document::{pretty_json, Document};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
-use harkara_engine::{items, oauth2, run, send_item, Item, RunEvent, RunOptions, Session};
+use harkara_engine::{items, oauth2, run, send_item, Item, RunEvent, RunOptions, Sandbox, Session};
 use harkara_formats::{encode_component, export_v21, import, is_disabled, parse_data, Report};
 use harkara_http::{Client, ClientCert, CookieJar, Response};
 use harkara_model::{Auth, Collection, Fields, Node};
@@ -24,6 +24,8 @@ use tokio::sync::oneshot;
 /// History is limited to this many entries and this age.
 const HISTORY_ENTRIES: usize = 2000;
 const HISTORY_SECONDS: i64 = 90 * 24 * 3600;
+/// Sessions kept for the collections used last.
+const IDLE_SESSIONS: usize = 4;
 const HISTORY_SHOWN: usize = 500;
 /// How long a login page may stay open.
 const LOGIN_LIMIT: Duration = Duration::from_secs(600);
@@ -439,6 +441,8 @@ struct Worker {
     settings: harkara_engine::Settings,
     /// Sessions that wait for the next request, because a script sandbox is slow to start.
     idle: Vec<Session>,
+    /// Starting one takes a moment, so the next one is always ready.
+    spare: Sandbox,
     running: HashMap<u64, oneshot::Sender<()>>,
 }
 
@@ -470,6 +474,7 @@ impl Worker {
             tokens: Arc::new(oauth2::Tokens::from_json(&tokens)),
             logins: HashMap::new(),
             idle: vec![],
+            spare: Session::warm_sandbox(),
             running: HashMap::new(),
             store,
             workspace,
@@ -968,7 +973,7 @@ impl Worker {
         let owner = item_id.as_deref().map(|id| self.store.collection_of(id));
         let owner = owner.transpose()?;
         let before = self.scopes(owner.as_deref(), environment.as_deref())?;
-        let mut session = self.session(&before)?;
+        let mut session = self.session(owner.as_deref(), &before)?;
         let text = collection.to_value().to_string();
         let secrets = self.prepare_secrets(
             &mut session,
@@ -1269,10 +1274,22 @@ impl Worker {
     }
 
     /// A session with these variables, reused when one is free.
-    fn session(&mut self, scopes: &[Scope; 3]) -> Result<Session, Failure> {
+    fn session(&mut self, owner: Option<&str>, scopes: &[Scope; 3]) -> Result<Session, Failure> {
         let settings = self.request_settings()?;
         let new = || Session::sharing(self.client.clone(), self.cookies.clone());
-        let mut session = self.idle.pop().unwrap_or_else(new);
+        let known = self
+            .idle
+            .iter()
+            .position(|s| Some(s.token_owner.as_str()) == owner);
+        let mut session = match known {
+            Some(i) => self.idle.remove(i),
+            None => {
+                let mut session = new();
+                let spare = std::mem::replace(&mut self.spare, Session::warm_sandbox());
+                session.set_sandbox(spare);
+                session
+            }
+        };
         session.settings = settings;
         session.tokens = self.tokens.clone();
         session.variables = Default::default();
@@ -1308,7 +1325,7 @@ impl Worker {
         // The run reads variables from the collection, so local values go in there.
         let values = before[1].to_values();
         collection.fields.insert("variable".into(), values);
-        let mut session = self.session(&before)?;
+        let mut session = self.session(Some(&collection_id), &before)?;
         let text = collection.to_value().to_string();
         let secrets = self.prepare_secrets(
             &mut session,
@@ -1369,10 +1386,13 @@ impl Worker {
             },
             Done::Ran(error) => Event::RunDone { tab, error },
         });
-        if self.idle.len() < 4 {
+        // Scripts of a collection may leave something behind for the next ones, so only the same
+        // collection gets this session again.
+        if !done.session.token_owner.is_empty() {
+            if self.idle.len() == IDLE_SESSIONS {
+                self.idle.remove(0);
+            }
             let mut session = done.session;
-            // The next request may be of another collection, which must not see anything of this one.
-            session.renew_scripts();
             session.variables = Default::default();
             self.idle.push(session);
         }

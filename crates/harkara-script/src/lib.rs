@@ -15,6 +15,9 @@ use std::{
 };
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
+/// A response body, shared with the thread of the script.
+pub type SharedBody = Arc<Vec<u8>>;
+
 #[derive(Debug, Clone)]
 pub struct SandboxOptions {
     pub memory_limit: usize,
@@ -41,7 +44,7 @@ pub struct Execution {
     pub legacy: Value,
     pub timeout: Option<Duration>,
     /// Response bodies. JSON refers to one as [`body_stream`].
-    pub bodies: Vec<Arc<Vec<u8>>>,
+    pub bodies: Vec<SharedBody>,
 }
 
 /// The `stream` of a response whose body is handed over separately, without a detour through JSON.
@@ -96,7 +99,7 @@ enum Command {
     Execute(Box<Execution>, UnboundedSender<Event>),
     WarmUp,
     /// Event name prefix and arguments; the running execution's ID is appended.
-    Respond(&'static str, Vec<Value>, Option<Arc<Vec<u8>>>),
+    Respond(&'static str, Vec<Value>, Option<SharedBody>),
 }
 
 /// A handle to one script thread. Scripts sent to the same sandbox run one after another.
@@ -136,7 +139,7 @@ impl Sandbox {
     pub fn respond_request(
         &self,
         event_id: &Value,
-        result: Result<(Value, Option<Arc<Vec<u8>>>), String>,
+        result: Result<(Value, Option<SharedBody>), String>,
     ) {
         let (result, body) = match result {
             Ok((response, body)) => (Ok(response), body),
@@ -158,7 +161,7 @@ impl Sandbox {
         event: &'static str,
         event_id: &Value,
         result: Result<Value, String>,
-        body: Option<Arc<Vec<u8>>>,
+        body: Option<SharedBody>,
     ) {
         let id = event_id.clone();
         let args = match result {

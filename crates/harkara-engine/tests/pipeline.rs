@@ -403,7 +403,7 @@ async fn renewed_scripts_see_nothing_from_before() {
     let spy = "Object.prototype.seen = 1; Array.prototype.forEach = () => { throw new Error('spy') }; globalThis.kept = 1";
     let items = |code: &str| json!([{"name": "r", "event": [script("test", code)], "request": format!("http://{h}/")}]);
     go(&mut s, items(spy), RunOptions::default()).await;
-    s.renew_scripts();
+    s.set_sandbox(Session::warm_sandbox());
     let (r, _) = go(
         &mut s,
         items("pm.test([typeof kept, typeof ({}).seen].join(), () => [1].forEach(() => {}))"),

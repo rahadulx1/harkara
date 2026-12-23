@@ -14,6 +14,8 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 
 ## Requests
 
+- NTLM logins use their own connection, so later requests are not logged in by accident.
+- A variable that is switched off stays off, even when a script sets it.
 - HTTP/1.1 is the default, as in Newman. DNS is the system's.
 - Digest uses `auth` when a server offers `auth,auth-int`.
 - A client certificate goes only to the hosts it is set for, also after a redirect. PFX files with a passphrase work on the command line, not yet in the window.
@@ -21,17 +23,42 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 
 ## Scripts
 
-- One script context is reused during a run, as in Newman.
+- One script context is reused during a run, as in Newman, and in the window by requests of the same collection. The plan asks for a new one per script, which costs about 170 ms each time. Different collections, and requests outside of collections, never share one.
 - More lenient than Newman: `const _ = require('lodash')` and `await` at the top level work.
 - Missing: `Intl`, `crypto.subtle` except `digest`, `pm.execution.runRequest`, datasets, `pm.require`.
 
 ## Secrets
 
 - Collections may come from anyone, so each one needs permission before `{{vault:name}}` or `pm.vault` works.
+- In the window, a request may only send files that the user approved for its collection. The command line reads any file, as Newman does, unless `--no-insecure-file-read` is given.
+- In the window, `pm.cookies.jar()` works only for domains listed in the settings. `pm.cookies` always shows the cookies of the current request.
+- OAuth tokens belong to one collection. Another collection with the same settings has to log in itself.
+- Unlike Newman, a redirect to another host does not get a typed `Cookie` header, and `Referer` never contains a password.
 - Vault values and secret environment values are hidden in the console. Values shorter than four characters are not.
 - History keeps requests as they were typed. OAuth tokens and history are in the database without encryption.
 - OAuth tokens are never written into a collection. The login page must be http or https and the answer comes to 127.0.0.1.
 - Values that scripts set stay on this computer and are not exported.
+
+## Limits
+
+- JSON that is nested so deeply that indenting would fill the memory is shown as it is.
+- Variables that contain themselves stop growing at 64 MB. They are not reported as a cycle.
+- A script is stopped when it writes more than 32 MB to the console without a pause.
+
+## Known problems
+
+From a review of the whole code, not fixed yet:
+
+- Digest with `algorithm=md5` in lowercase is refused.
+- Cookies for a public suffix such as `co.uk` are accepted.
+- One Postman v1 collection makes the import of a whole data dump fail.
+- WSDL types that contain themselves produce very large samples.
+- JSON reports contain full URLs, and exported documentation contains typed `Authorization` and `Cookie` headers and API keys in addresses.
+- Names in a collection can send control sequences to the terminal.
+- Renaming a variable drops its description and type.
+- Exporting an environment warns about secrets only after the file is written.
+- One unreadable cookie discards all stored cookies.
+- Requests that run at the same time may each refresh the same OAuth token.
 
 ## Command line
 

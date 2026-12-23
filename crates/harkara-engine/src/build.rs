@@ -208,17 +208,6 @@ pub fn build(
     }
 
     let url = typed.url.to_wire(raw_url);
-    let has_auth = headers
-        .iter()
-        .any(|h| h.key.eq_ignore_ascii_case("authorization"));
-    if let Some(info) = url.user_info.as_ref().filter(|_| !has_auth) {
-        let mut login = percent_decode(info);
-        if !login.contains(&b':') {
-            login.push(b':');
-        }
-        let value = format!("Basic {}", BASE64_STANDARD.encode(login));
-        headers.push(KeyValue::new("Authorization", value));
-    }
     let length = payload.len();
     let sends_length =
         !payload.is_empty() || !METHODS_WITHOUT_BODY.contains(&typed.method.as_str());
@@ -257,6 +246,18 @@ pub fn build(
     }
     if sends_length && !chunked {
         add("Content-Length", length.to_string());
+    }
+
+    let has_auth = headers
+        .iter()
+        .any(|h| h.key.eq_ignore_ascii_case("authorization"));
+    if let Some(info) = url.user_info.as_ref().filter(|_| !has_auth) {
+        let mut login = percent_decode(info);
+        if !login.contains(&b':') {
+            login.push(b':');
+        }
+        let value = format!("Basic {}", BASE64_STANDARD.encode(login));
+        headers.push(KeyValue::new("Authorization", value));
     }
 
     let flag = |name: &str, default: bool| behavior[name].as_bool().unwrap_or(default);

@@ -8,12 +8,12 @@ mod runner;
 mod scripts;
 
 pub use build::{body_files, build, resolve, BuildError, Settings};
-pub use harkara_script::Assertion;
+pub use harkara_script::{Assertion, Sandbox};
 pub use prepare::{items, Item, SelectError};
 pub use runner::{run, send_item, Execution, RunEvent, RunOptions, RunSummary, ScriptError};
 
 use harkara_http::{Client, CookieJar};
-use harkara_script::{Sandbox, SandboxOptions};
+use harkara_script::SandboxOptions;
 use harkara_vars::Variables;
 use std::sync::Arc;
 
@@ -60,14 +60,16 @@ impl Session {
         }
     }
 
-    /// Throws away what scripts left behind, before another collection uses this session.
-    pub fn renew_scripts(&mut self) {
-        if self.sandbox.take().is_some() {
-            let sandbox = Sandbox::new(SandboxOptions::default());
-            // Starting takes a moment, so it happens before the next script needs it.
-            sandbox.warm_up();
-            self.sandbox = Some(sandbox);
-        }
+    /// A sandbox that gets ready in the background.
+    pub fn warm_sandbox() -> Sandbox {
+        let sandbox = Sandbox::new(SandboxOptions::default());
+        sandbox.warm_up();
+        sandbox
+    }
+
+    /// Replaces the sandbox and whatever scripts left behind in the old one.
+    pub fn set_sandbox(&mut self, sandbox: Sandbox) {
+        self.sandbox = Some(sandbox);
     }
 
     /// The sandbox starts with the first script, so unscripted requests do not pay for it.

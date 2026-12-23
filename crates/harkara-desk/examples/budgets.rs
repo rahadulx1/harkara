@@ -2,6 +2,7 @@
 //!
 //! cargo run --release -p harkara-desk --example budgets
 
+use futures_util::StreamExt;
 use harkara_desk::backend::{Backend, Command, Event};
 use harkara_store::MemoryKey;
 use serde_json::{json, Value};
@@ -14,15 +15,14 @@ struct App {
 
 impl App {
     async fn wait(&mut self, wanted: impl Fn(&Event) -> bool) {
-        use futures_util::StreamExt;
         while !wanted(&self.events.next().await.expect("the backend runs")) {}
     }
 
-    async fn send(&mut self, item: &Value) {
-        let (item, environment) = (item.clone(), None);
+    async fn send(&mut self, id: &str, item: &Value) {
+        let (item_id, item, environment) = (Some(id.into()), item.clone(), None);
         self.backend.send(Command::Send {
             tab: 1,
-            item_id: None,
+            item_id,
             item,
             environment,
         });
@@ -62,7 +62,11 @@ async fn main() {
     let text = json!({"info": {"name": "Large", "schema": "v2.1.0"}, "item": items}).to_string();
     let start = Instant::now();
     app.backend.send(Command::Import(text));
-    app.wait(|e| matches!(e, Event::Collections(_))).await;
+    let id = loop {
+        if let Some(Event::Collections(c)) = app.events.next().await {
+            break c[0].rows[1].id.clone();
+        }
+    };
     report("import 5,000 requests", start.elapsed(), 2000);
 
     // Both include the network on this computer, the history entry and preparing the display.
@@ -71,11 +75,11 @@ async fn main() {
     scripted["event"] = json!([{"listen": "test", "script": {"exec": ["pm.test('ok', () => pm.response.to.have.status(200))"]}}]);
     let mut medians = vec![];
     for item in [&plain, &scripted] {
-        app.send(item).await;
+        app.send(&id, item).await;
         let mut all = vec![];
         for _ in 0..200 {
             let start = Instant::now();
-            app.send(item).await;
+            app.send(&id, item).await;
             all.push(start.elapsed());
         }
         medians.push(median(all));
