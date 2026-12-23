@@ -750,3 +750,63 @@ async fn certificates_from_the_settings_are_used() {
     );
     assert_eq!(log.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn files_need_approval_for_each_collection() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt").display().to_string();
+    std::fs::write(&file, "content").unwrap();
+    let mut app = App::open(dir.path());
+    let request = json!({"method": "POST", "url": format!("http://{host}/"), "body": {"mode": "file", "file": {"src": "{{path}}"}}});
+    let item = json!({"name": "R", "request": request});
+    app.backend.send(Command::Import(json!({"info": {"name": "C", "schema": "v2.1.0"}, "variable": [{"key": "path", "value": file}], "item": [item]}).to_string()));
+    let (collection, id) = app
+        .wait(|e| {
+            if let Event::Collections(c) = e {
+                Some((c[0].id.clone(), c[0].rows[0].id.clone()))
+            } else {
+                None
+            }
+        })
+        .await;
+    let send = || Command::Send {
+        tab: 1,
+        item_id: Some(id.clone()),
+        item: item.clone(),
+        environment: None,
+    };
+    app.backend.send(send());
+    let (owner, files) = app
+        .wait(|e| {
+            if let Event::AskFiles { owner, files } = e {
+                Some((owner.clone(), files.clone()))
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!((&owner, &files), (&collection, &vec![file.clone()]));
+    app.wait(|e| matches!(e, Event::Sent { .. }).then_some(()))
+        .await;
+    app.backend.send(Command::SaveSettings(
+        json!({"approvedFiles": {"other": [file]}}),
+    ));
+    app.backend.send(Command::Run {
+        tab: 2,
+        collection: collection.clone(),
+        item: None,
+        environment: None,
+        options: RunSettings::default(),
+    });
+    app.wait(|e| matches!(e, Event::AskFiles { .. }).then_some(()))
+        .await;
+    assert!(log.lock().unwrap().is_empty());
+    app.backend.send(Command::SaveSettings(
+        json!({"approvedFiles": {collection: [file]}}),
+    ));
+    app.backend.send(send());
+    app.wait(|e| matches!(e, Event::History(_)).then_some(()))
+        .await;
+    assert_eq!(log.lock().unwrap()[0].body, b"content");
+}

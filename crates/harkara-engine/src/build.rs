@@ -18,6 +18,8 @@ pub struct Settings {
     pub client_certs: Vec<http::ClientCert>,
     /// Base for relative file paths in request bodies.
     pub working_dir: PathBuf,
+    /// When set, bodies may only read these files, named as in the resolved request.
+    pub approved_files: Option<Vec<String>>,
     /// Allow bodies to read files outside `working_dir`.
     pub allow_outside_files: bool,
 }
@@ -33,6 +35,7 @@ impl Default for Settings {
             extra_ca_pem: None,
             client_certs: vec![],
             working_dir: PathBuf::from("."),
+            approved_files: None,
             allow_outside_files: true,
         }
     }
@@ -49,6 +52,8 @@ pub enum BuildError {
     },
     #[error("{0} is outside the working directory")]
     OutsideFile(String),
+    #[error("{0} was not approved for sending")]
+    UnapprovedFile(String),
 }
 
 const USER_AGENT: &str = concat!("HarkaraRuntime/", env!("CARGO_PKG_VERSION"));
@@ -72,6 +77,24 @@ pub fn resolve(
             .collect(),
     });
     (typed, auth)
+}
+
+/// The files that a resolved request would read.
+pub fn body_files(request: &Request) -> Vec<String> {
+    match request.body.as_ref().map(|b| &b.mode) {
+        Some(BodyMode::File {
+            src: Some(src),
+            content: None,
+        }) => vec![src.clone()],
+        Some(BodyMode::FormData(parts)) => {
+            let files = parts.iter().filter(|p| p.is_file && !p.disabled);
+            files.flat_map(|p| p.src.clone()).collect()
+        }
+        _ => vec![],
+    }
+    .into_iter()
+    .filter(|f| !f.is_empty())
+    .collect()
 }
 
 /// Signs a resolved request and adds the automatic headers.
@@ -355,6 +378,10 @@ fn add_part(form: &mut Multipart, p: &FormPart, s: &Settings) -> Result<(), Buil
 
 /// Finds a body file and enforces the working directory limit, also through symlinks and `..`.
 fn locate(src: &str, s: &Settings) -> Result<PathBuf, BuildError> {
+    let approved = s.approved_files.as_ref();
+    if approved.is_some_and(|list| !list.iter().any(|a| a == src)) {
+        return Err(BuildError::UnapprovedFile(src.to_owned()));
+    }
     let path = s.working_dir.join(src);
     if s.allow_outside_files {
         return Ok(path);

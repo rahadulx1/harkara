@@ -84,6 +84,7 @@ pub enum Event {
 
 enum Command {
     Execute(Box<Execution>, UnboundedSender<Event>),
+    WarmUp,
     /// Event name prefix and arguments; the running execution's ID is appended.
     Respond(&'static str, Vec<Value>),
 }
@@ -103,6 +104,11 @@ impl Sandbox {
             .spawn(move || vm::serve(inbox, options))
             .expect("start the script thread");
         Self { commands }
+    }
+
+    /// Gets ready for the first script in the background.
+    pub fn warm_up(&self) {
+        let _ = self.commands.send(Command::WarmUp);
     }
 
     /// Starts a script. Dropping the receiver stops it.

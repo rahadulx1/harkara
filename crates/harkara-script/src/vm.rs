@@ -65,6 +65,11 @@ pub(crate) fn serve(inbox: Receiver<Command>, options: SandboxOptions) {
             None => match inbox.recv() {
                 Ok(Command::Execute(e, events)) => (e, events),
                 Ok(Command::Respond(..)) => continue,
+                Ok(Command::WarmUp) => {
+                    // A failure shows up again with the first script.
+                    vm = vm.or_else(|| Vm::boot(&options).ok());
+                    continue;
+                }
                 Err(_) => return,
             },
         };
@@ -423,6 +428,7 @@ impl Vm {
                     self.send(&format!("{event}{id}"), args)?
                 }
                 Ok(Command::Execute(e, events)) => waiting.push_back((e, events)),
+                Ok(Command::WarmUp) => {}
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) if events.is_closed() => return Ok(()),
                 Err(RecvTimeoutError::Disconnected) => std::thread::sleep(pause),

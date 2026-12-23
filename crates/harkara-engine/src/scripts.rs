@@ -186,7 +186,9 @@ async fn run_script(
                 method,
                 args,
             }) => {
-                sandbox.respond_cookies(&event_id, cookie_call(&session.cookies, &method, &args));
+                let allowed = session.cookie_domains.as_deref();
+                let result = cookie_call(&session.cookies, allowed, &method, &args);
+                sandbox.respond_cookies(&event_id, result);
             }
             Some(Event::Vault {
                 event_id,
@@ -268,7 +270,33 @@ fn vault_call(
 }
 
 /// The `tough-cookie` store methods the sandbox calls.
-fn cookie_call(jar: &CookieJar, method: &str, args: &[Value]) -> Result<Value, String> {
+fn cookie_call(
+    jar: &CookieJar,
+    allowed: Option<&[String]>,
+    method: &str,
+    args: &[Value],
+) -> Result<Value, String> {
+    let is_allowed = |domain: &str| {
+        let covers = |a: &String| {
+            domain == a
+                || domain
+                    .strip_suffix(a.as_str())
+                    .is_some_and(|d| d.ends_with('.'))
+        };
+        allowed.is_none_or(|list| list.iter().any(covers))
+    };
+    let domain = match method {
+        "getAllCookies" => None,
+        "putCookie" => args.first().and_then(|c| c["domain"].as_str()),
+        "updateCookie" => args.get(1).and_then(|c| c["domain"].as_str()),
+        _ => args.first().and_then(Value::as_str),
+    };
+    let domain = domain.unwrap_or_default().trim_start_matches('.');
+    if method != "getAllCookies" && !is_allowed(domain) {
+        return Err(format!(
+            "CookieStore: programmatic access to \"{domain}\" is denied"
+        ));
+    }
     let arg = |i: usize| args.get(i).and_then(Value::as_str).unwrap_or_default();
     let to_tough = |c: &harkara_http::Cookie| {
         json!({"key": c.name, "value": c.value, "domain": c.domain, "path": c.path, "secure": c.secure,
@@ -326,7 +354,13 @@ fn cookie_call(jar: &CookieJar, method: &str, args: &[Value]) -> Result<Value, S
                 .map(to_tough)
                 .collect()
         }
-        "getAllCookies" => jar.all().iter().map(to_tough).collect(),
+        "getAllCookies" => {
+            let all = jar.all();
+            all.iter()
+                .filter(|c| is_allowed(&c.domain))
+                .map(to_tough)
+                .collect()
+        }
         "putCookie" => {
             put(args.first().unwrap_or(&Value::Null));
             Value::Null

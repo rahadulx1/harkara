@@ -7,7 +7,7 @@ mod prepare;
 mod runner;
 mod scripts;
 
-pub use build::{build, resolve, BuildError, Settings};
+pub use build::{body_files, build, resolve, BuildError, Settings};
 pub use harkara_script::Assertion;
 pub use prepare::{items, Item, SelectError};
 pub use runner::{run, send_item, Execution, RunEvent, RunOptions, RunSummary, ScriptError};
@@ -25,6 +25,10 @@ pub struct Session {
     pub settings: Settings,
     /// OAuth 2.0 tokens for requests that do not hold one themselves.
     pub tokens: Arc<oauth2::Tokens>,
+    /// Who the tokens belong to, such as a collection. Others with the same settings cannot use them.
+    pub token_owner: String,
+    /// Domains whose cookies scripts may use through `pm.cookies.jar()`. `None` allows all.
+    pub cookie_domains: Option<Vec<String>>,
     /// Whether scripts may use `pm.vault`.
     pub script_vault: bool,
     pub(crate) sandbox: Option<Sandbox>,
@@ -38,6 +42,8 @@ impl Default for Session {
             variables: Variables::default(),
             settings: Settings::default(),
             tokens: Arc::default(),
+            token_owner: String::new(),
+            cookie_domains: None,
             script_vault: false,
             sandbox: None,
         }
@@ -51,6 +57,16 @@ impl Session {
             client,
             cookies,
             ..Self::default()
+        }
+    }
+
+    /// Throws away what scripts left behind, before another collection uses this session.
+    pub fn renew_scripts(&mut self) {
+        if self.sandbox.take().is_some() {
+            let sandbox = Sandbox::new(SandboxOptions::default());
+            // Starting takes a moment, so it happens before the next script needs it.
+            sandbox.warm_up();
+            self.sandbox = Some(sandbox);
         }
     }
 

@@ -571,8 +571,23 @@ impl Harkara {
                 this.change_setting("extraCa", path.into(), cx);
             }
         }));
+        let domains = self.settings["cookieDomains"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let domains = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("example.com, api.test")
+                .default_value(domains)
+        });
+        let domain_changes = Rc::new(cx.subscribe(&domains, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let list = input.read(cx).value().to_string();
+                this.change_setting("cookieDomains", list.into(), cx);
+            }
+        }));
         window.open_dialog(cx, move |dialog, _, cx| {
-            let _ = &ca_changes;
+            let _ = (&ca_changes, &domain_changes);
             // The subscription lives as long as the dialog.
             let _ = &changes;
             let settings = app.read(cx).settings.clone();
@@ -696,6 +711,21 @@ impl Harkara {
                                         .small()
                                         .id("extra-ca")
                                         .aria_label("Extra CA certificates"),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child("Cookie domains for scripts")
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&domains)
+                                        .small()
+                                        .id("cookie-domains")
+                                        .aria_label("Cookie domains for scripts"),
                                 ),
                             ),
                     )

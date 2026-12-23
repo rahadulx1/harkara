@@ -606,3 +606,30 @@ fn secrets_can_be_added_to_the_vault(cx: &mut TestAppContext) {
         "{text}"
     );
 }
+
+#[gpui_kit::test]
+fn an_imported_request_asks_before_it_sends_a_file(cx: &mut TestAppContext) {
+    let (_rt, host, log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt").display().to_string();
+    std::fs::write(&file, "content").unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    let request = json!({"method": "POST", "url": format!("http://{host}/up"), "body": {"mode": "file", "file": {"src": file}}});
+    ui.import(json!({"info": {"name": "C", "schema": "v2.1.0"}, "item": [{"name": "Up", "request": request}]}));
+    ui.wait_for("POST Up");
+    ui.click_label("POST Up");
+    ui.until("the tab opens", |w, _| {
+        w.find("url").value().is_some_and(|u| u.ends_with("/up"))
+    });
+    ui.click("send");
+    ui.wait_for(&format!("Allow this collection to read and send {file}?"));
+    assert!(log.lock().unwrap().is_empty());
+    ui.click_label("Allow");
+    ui.click("send");
+    ui.until("the file arrives", |_, _| {
+        log.lock()
+            .unwrap()
+            .first()
+            .is_some_and(|r| r.body == b"content")
+    });
+}

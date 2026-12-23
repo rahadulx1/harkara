@@ -1,6 +1,6 @@
 //! Getting and refreshing OAuth 2.0 tokens.
 
-use crate::{build, Settings};
+use crate::{build, Session, Settings};
 use base64::{
     prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD},
     Engine,
@@ -51,21 +51,22 @@ fn now() -> u64 {
     since.map_or(0, |d| d.as_secs())
 }
 
-/// Tokens by the settings that produced them. They are kept out of collections.
+/// Tokens by their owner and the settings that produced them. They are kept out of collections.
 #[derive(Default)]
 pub struct Tokens(Mutex<HashMap<String, Token>>);
 
 impl Tokens {
-    fn key(auth: &Auth) -> String {
+    fn key(owner: &str, auth: &Auth) -> String {
         let fields = [
             "grant_type",
             "authUrl",
             "accessTokenUrl",
+            "refreshTokenUrl",
             "clientId",
             "scope",
             "username",
         ];
-        json!(fields.map(|f| auth.get(f))).to_string()
+        json!([owner, fields.map(|f| auth.get(f))]).to_string()
     }
 
     fn all(&self) -> std::sync::MutexGuard<'_, HashMap<String, Token>> {
@@ -73,16 +74,16 @@ impl Tokens {
     }
 
     /// `auth` must have its variables resolved, here and in the other methods.
-    pub fn get(&self, auth: &Auth) -> Option<Token> {
-        self.all().get(&Self::key(auth)).cloned()
+    pub fn get(&self, owner: &str, auth: &Auth) -> Option<Token> {
+        self.all().get(&Self::key(owner, auth)).cloned()
     }
 
-    pub fn set(&self, auth: &Auth, token: Token) {
-        self.all().insert(Self::key(auth), token);
+    pub fn set(&self, owner: &str, auth: &Auth, token: Token) {
+        self.all().insert(Self::key(owner, auth), token);
     }
 
-    pub fn remove(&self, auth: &Auth) {
-        self.all().remove(&Self::key(auth));
+    pub fn remove(&self, owner: &str, auth: &Auth) {
+        self.all().remove(&Self::key(owner, auth));
     }
 
     pub fn to_json(&self) -> Value {
@@ -111,24 +112,20 @@ impl Tokens {
 }
 
 /// Fills in the stored token when the request has none, refreshing it first if it ran out.
-pub(crate) async fn apply(
-    tokens: &Tokens,
-    client: &Client,
-    s: &Settings,
-    auth: &mut Auth,
-) -> Result<(), String> {
+pub(crate) async fn apply(session: &Session, auth: &mut Auth) -> Result<(), String> {
+    let (tokens, owner) = (&session.tokens, &session.token_owner);
     if auth.kind != "oauth2" || !auth.get("accessToken").is_empty() {
         return Ok(());
     }
-    let Some(mut token) = tokens.get(auth) else {
+    let Some(mut token) = tokens.get(owner, auth) else {
         return Ok(());
     };
     if let (true, Some(old)) = (token.is_expired(), token.refresh_token.clone()) {
-        token = refresh(client, s, auth, &old)
+        token = refresh(&session.client, &session.settings, auth, &old)
             .await
             .map_err(|e| format!("could not refresh the access token: {e}"))?;
         token.refresh_token.get_or_insert(old);
-        tokens.set(auth, token.clone());
+        tokens.set(owner, auth, token.clone());
     }
     auth.params
         .insert("accessToken".into(), json!(token.access_token));

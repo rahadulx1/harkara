@@ -3,7 +3,7 @@
 use crate::document::{pretty_json, Document};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 pub use harkara_engine::Execution;
-use harkara_engine::{items, oauth2, run, send_item, RunEvent, RunOptions, Session};
+use harkara_engine::{items, oauth2, run, send_item, Item, RunEvent, RunOptions, Session};
 use harkara_formats::{encode_component, export_v21, import, parse_data, Report};
 use harkara_http::{Client, ClientCert, CookieJar, Response};
 use harkara_model::{Auth, Collection, Fields, Node};
@@ -221,6 +221,11 @@ pub enum Event {
         tab: u64,
         variables: Vec<Variable>,
     },
+    /// A request wants to send files that the user has not approved for this owner.
+    AskFiles {
+        owner: String,
+        files: Vec<String>,
+    },
     /// Names of the secrets in the vault.
     Vault(Vec<String>),
     ParentOpened {
@@ -333,6 +338,7 @@ struct Finished {
 
 /// Names a login, so the end of a replaced one is ignored.
 struct Login {
+    owner: String,
     tab: u64,
     auth: Auth,
     result: Result<oauth2::Token, String>,
@@ -649,9 +655,11 @@ impl Worker {
                 environment,
             } => match self
                 .resolved_auth(&auth, item_id.as_deref(), environment.as_deref())
-                .and_then(|a| Ok((a, self.request_settings()?)))
-            {
-                Ok((auth, settings)) => self.get_token(tab, auth, settings),
+                .and_then(|a| {
+                    let owner = self.owner_of(item_id.as_deref())?.unwrap_or_default();
+                    Ok((a, owner, self.request_settings()?))
+                }) {
+                Ok((auth, owner, settings)) => self.get_token(tab, auth, owner, settings),
                 Err(e) => self.emit(Event::Token {
                     tab,
                     result: Err(e.to_string()),
@@ -669,7 +677,8 @@ impl Worker {
                 environment,
             } => {
                 let auth = self.resolved_auth(&auth, item_id.as_deref(), environment.as_deref())?;
-                self.tokens.remove(&auth);
+                let owner = self.owner_of(item_id.as_deref())?.unwrap_or_default();
+                self.tokens.remove(&owner, &auth);
                 self.save_tokens()?;
                 let result = Ok("Token removed".into());
                 self.emit(Event::Token { tab, result });
@@ -917,6 +926,11 @@ impl Worker {
             environment.as_deref(),
             &text,
         )?;
+        self.limit_access(
+            &mut session,
+            owner.as_deref(),
+            std::slice::from_ref(&request),
+        )?;
         let vault = session.variables.vault.clone();
         let (cancel, cancelled) = oneshot::channel();
         self.running.insert(tab, cancel);
@@ -994,6 +1008,54 @@ impl Worker {
         Ok(self.store.set_setting("tokens", &self.tokens.to_json())?)
     }
 
+    /// The collection of an item. The settings of a collection pass its own id.
+    fn owner_of(&self, item_id: Option<&str>) -> Result<Option<String>, Failure> {
+        let owner = item_id.map(|id| match self.store.collection_of(id) {
+            Err(_) if self.store.collection_fields(id).is_ok() => Ok(id.to_owned()),
+            found => found,
+        });
+        Ok(owner.transpose()?)
+    }
+
+    /// Limits a session to what the user allowed this owner, and asks about files.
+    fn limit_access(
+        &mut self,
+        session: &mut Session,
+        owner: Option<&str>,
+        requests: &[Item],
+    ) -> Result<(), Failure> {
+        let owner = owner.unwrap_or_default();
+        let app = self.store.setting("app")?.unwrap_or_default();
+        let domains = app["cookieDomains"].as_str().unwrap_or_default();
+        let domains = domains
+            .split([',', ' '])
+            .map(|d| d.trim_start_matches(['*', '.']));
+        let domains = domains.filter(|d| !d.is_empty()).map(str::to_lowercase);
+        session.cookie_domains = Some(domains.collect());
+        session.token_owner = owner.into();
+        let wanted = |i: &Item| {
+            let (request, _) = harkara_engine::resolve(&i.request, None, &session.variables);
+            harkara_engine::body_files(&request)
+        };
+        let mut wanted: Vec<_> = requests.iter().flat_map(wanted).collect();
+        wanted.sort();
+        wanted.dedup();
+        let approved = app["approvedFiles"][owner].as_array();
+        let is_approved = |f: &String| approved.is_some_and(|a| a.iter().any(|a| a == f));
+        let (approved, missing) = wanted.into_iter().partition(is_approved);
+        session.settings.approved_files = Some(approved);
+        let missing: Vec<String> = missing;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let text = format!("it needs your approval to read {}", missing.join(", "));
+        self.emit(Event::AskFiles {
+            owner: owner.into(),
+            files: missing,
+        });
+        Err(text.into())
+    }
+
     /// The auth settings with the variables that a request would see.
     fn resolved_auth(
         &mut self,
@@ -1001,12 +1063,7 @@ impl Worker {
         item_id: Option<&str>,
         environment: Option<&str>,
     ) -> Result<Auth, Failure> {
-        // The settings of a collection pass its own id.
-        let owner = item_id.map(|id| match self.store.collection_of(id) {
-            Err(_) if self.store.collection_fields(id).is_ok() => Ok(id.to_owned()),
-            found => found,
-        });
-        let owner = owner.transpose()?;
+        let owner = self.owner_of(item_id)?;
         let scopes = self.scopes(owner.as_deref(), environment)?;
         let mut variables = harkara_vars::Variables::default();
         for (kind, scope) in SCOPES.into_iter().zip(scopes) {
@@ -1018,7 +1075,13 @@ impl Worker {
         Ok(auth.ok_or("there are no auth settings")?)
     }
 
-    fn get_token(&mut self, tab: u64, auth: Auth, settings: harkara_engine::Settings) {
+    fn get_token(
+        &mut self,
+        tab: u64,
+        auth: Auth,
+        owner: String,
+        settings: harkara_engine::Settings,
+    ) {
         let (cancel, cancelled) = oneshot::channel();
         // Dropping the old sender ends the login it belongs to.
         self.logins.insert(tab, cancel);
@@ -1038,7 +1101,12 @@ impl Worker {
                     Err(_) => return,
                 },
             };
-            let _ = messages.send(Message::Token(Box::new(Login { tab, auth, result })));
+            let _ = messages.send(Message::Token(Box::new(Login {
+                tab,
+                owner,
+                auth,
+                result,
+            })));
         });
     }
 
@@ -1047,7 +1115,7 @@ impl Worker {
         let result = match login.result {
             Ok(token) => {
                 let life = token.expires_at.map(|at| (at as i64 - now()) / 60);
-                self.tokens.set(&login.auth, token);
+                self.tokens.set(&login.owner, &login.auth, token);
                 self.save_tokens()?;
                 Ok(match life {
                     Some(m) => format!("Token received. It expires in {m} minutes"),
@@ -1198,6 +1266,8 @@ impl Worker {
             environment.as_deref(),
             &text,
         )?;
+        let requests = items(&collection, &[])?;
+        self.limit_access(&mut session, Some(&collection_id), &requests)?;
         let vault = session.variables.vault.clone();
         let (cancel, cancelled) = oneshot::channel();
         self.running.insert(tab, cancel);
@@ -1250,7 +1320,11 @@ impl Worker {
             Done::Ran(error) => Event::RunDone { tab, error },
         });
         if self.idle.len() < 4 {
-            self.idle.push(done.session);
+            let mut session = done.session;
+            // The next request may be of another collection, which must not see anything of this one.
+            session.renew_scripts();
+            session.variables = Default::default();
+            self.idle.push(session);
         }
         saved?;
         let history = self.store.history(&self.workspace, HISTORY_SHOWN)?;

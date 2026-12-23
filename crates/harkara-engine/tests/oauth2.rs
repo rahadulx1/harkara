@@ -235,7 +235,7 @@ async fn sending_uses_the_stored_token_and_refreshes_it() {
     let mut token = oauth2::get_token(&session.client, &session.settings, &a, &no_browser)
         .await
         .unwrap();
-    session.tokens.set(&a, token.clone());
+    session.tokens.set("", &a, token.clone());
     let fields: Vec<_> = a
         .params
         .iter()
@@ -245,7 +245,7 @@ async fn sending_uses_the_stored_token_and_refreshes_it() {
     let c = Collection::from_value(c).unwrap();
     run(&mut session, &c, &RunOptions::default(), &mut |_| {}).await;
     token.expires_at = Some(1);
-    session.tokens.set(&a, token);
+    session.tokens.set("", &a, token);
     run(&mut session, &c, &RunOptions::default(), &mut |_| {}).await;
     let log = log.lock().unwrap();
     let seen: Vec<_> = log
@@ -260,7 +260,35 @@ async fn sending_uses_the_stored_token_and_refreshes_it() {
     assert_eq!(seen[3], ("/api", "Bearer at-refresh_token"));
     // The new token has no refresh token of its own, so the old one stays.
     assert_eq!(
-        session.tokens.get(&a).unwrap().refresh_token.as_deref(),
+        session.tokens.get("", &a).unwrap().refresh_token.as_deref(),
         Some("rt")
+    );
+}
+
+#[tokio::test]
+async fn a_token_is_only_used_by_its_owner() {
+    let (h, log) = start().await;
+    let a = auth(&h, "client_credentials", &[]);
+    let mut session = Session::default();
+    let token = oauth2::get_token(&session.client, &session.settings, &a, &no_browser)
+        .await
+        .unwrap();
+    session.tokens.set("mine", &a, token);
+    let fields: Vec<_> = a
+        .params
+        .iter()
+        .map(|(k, v)| json!({"key": k, "value": v}))
+        .collect();
+    let c = json!({"info": {"name": "c"}, "item": [{"name": "r", "request": {"url": format!("http://{h}/api"), "auth": {"type": "oauth2", "oauth2": fields}}}]});
+    let c = Collection::from_value(c).unwrap();
+    for owner in ["other", "mine"] {
+        session.token_owner = owner.into();
+        run(&mut session, &c, &RunOptions::default(), &mut |_| {}).await;
+    }
+    let log = log.lock().unwrap();
+    assert!(!log[1].header("authorization").unwrap_or("").contains("at-"));
+    assert_eq!(
+        log[2].header("authorization"),
+        Some("Bearer at-client_credentials")
     );
 }

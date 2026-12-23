@@ -270,6 +270,24 @@ impl Harkara {
                 }
                 self.ask_variables(cx);
             }
+            Event::AskFiles { owner, files } => {
+                let question = format!(
+                    "Allow this collection to read and send {}?",
+                    files.join(", ")
+                );
+                let question = match owner.is_empty() {
+                    true => question.replace("this collection", "requests outside of collections"),
+                    false => question,
+                };
+                self.confirm(question, "Allow", window, cx, move |this, window, cx| {
+                    let mut all = this.settings["approvedFiles"].clone();
+                    let mut list = all[&owner].as_array().cloned().unwrap_or_default();
+                    list.extend(files.iter().map(|f| json!(f)));
+                    all[&owner] = list.into();
+                    this.change_setting("approvedFiles", all, cx);
+                    window.push_notification("Allowed. Send it again", cx);
+                });
+            }
             Event::Vault(names) => {
                 self.secrets = names;
                 self.ask_variables(cx);

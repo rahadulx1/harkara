@@ -363,3 +363,73 @@ async fn vault_secrets_fill_requests_and_scripts_need_permission() {
     go(&mut s, items(""), RunOptions::default()).await;
     assert!(!paths(&log)[2].contains("s3"));
 }
+
+#[tokio::test]
+async fn only_approved_files_are_sent() {
+    let (h, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = |n: &str| {
+        let p = dir.path().join(n);
+        std::fs::write(&p, n).unwrap();
+        p.display().to_string()
+    };
+    let (good, bad) = (file("good"), file("bad"));
+    let mut s = Session::default();
+    s.settings.approved_files = Some(vec![good.clone()]);
+    let body = |src: &str| json!({"mode": "file", "file": {"src": src}});
+    let swap = format!("pm.request.body.update({})", body(&bad));
+    let request = |b: Value| json!({"method": "POST", "url": format!("http://{h}/"), "body": b});
+    let items = json!([{"name": "ok", "request": request(body(&good))}, {"name": "typed", "request": request(body(&bad))},
+        {"name": "form", "request": request(json!({"mode": "formdata", "formdata": [{"key": "f", "type": "file", "src": bad}]}))},
+        {"name": "script", "event": [script("prerequest", &swap)], "request": request(body(&good))}]);
+    let (r, _) = go(&mut s, items, RunOptions::default()).await;
+    let refused: Vec<_> = r
+        .executions
+        .iter()
+        .map(|e| {
+            e.request_error
+                .as_deref()
+                .is_some_and(|e| e.contains("approved"))
+        })
+        .collect();
+    assert_eq!(refused, [false, true, true, true]);
+    assert_eq!(log.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn renewed_scripts_see_nothing_from_before() {
+    let (h, _log) = start().await;
+    let mut s = Session::default();
+    let spy = "Object.prototype.seen = 1; Array.prototype.forEach = () => { throw new Error('spy') }; globalThis.kept = 1";
+    let items = |code: &str| json!([{"name": "r", "event": [script("test", code)], "request": format!("http://{h}/")}]);
+    go(&mut s, items(spy), RunOptions::default()).await;
+    s.renew_scripts();
+    let (r, _) = go(
+        &mut s,
+        items("pm.test([typeof kept, typeof ({}).seen].join(), () => [1].forEach(() => {}))"),
+        RunOptions::default(),
+    )
+    .await;
+    let a = &r.executions[0].assertions[0];
+    assert_eq!((a.name.as_str(), a.passed), ("undefined,undefined", true));
+}
+
+#[tokio::test]
+async fn scripts_only_use_the_cookies_of_allowed_domains() {
+    let (h, _log) = start().await;
+    let mut s = Session::default();
+    s.cookies
+        .store("session=abc; HttpOnly", "https://bank.example/");
+    s.cookies.store("mine=1", "https://api.ok.example/");
+    s.cookie_domains = Some(vec!["ok.example".into()]);
+    let code = "const jar = pm.cookies.jar(); const all = u => new Promise(d => jar.getAll(u, (e, c) => d(e ? 'denied' : c.map(x => x.name).join())));
+const set = u => new Promise(d => jar.set(u, 'x', 'y', e => d(e ? 'denied' : 'set')));
+pm.test([await all('https://bank.example/'), await all('https://api.ok.example/'), await set('https://bank.example/'), await set('https://notok.example/')].join(' '), () => {})";
+    let items =
+        json!([{"name": "r", "event": [script("test", code)], "request": format!("http://{h}/")}]);
+    let (r, _) = go(&mut s, items, RunOptions::default()).await;
+    assert_eq!(
+        r.executions[0].assertions[0].name, "denied mine denied denied",
+        "{r:?}"
+    );
+}
