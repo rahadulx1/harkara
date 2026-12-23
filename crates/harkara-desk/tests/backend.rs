@@ -1,6 +1,6 @@
 use echo_server::start;
 use futures_util::StreamExt;
-use harkara_desk::backend::{Backend, Command, Event};
+use harkara_desk::backend::{Backend, Command, Event, RunSettings};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -226,4 +226,145 @@ async fn exports_equal_the_import() {
         .await;
     let out: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(out, serde_json::from_str::<Value>(&text).unwrap());
+}
+
+#[tokio::test]
+async fn a_folder_runs_with_data_and_keeps_changed_variables() {
+    let (host, log) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    let script = json!([{"listen": "test", "script": {"exec": ["pm.test('t', () => pm.expect(pm.iterationData.get('n')).to.be.below(2)); pm.collectionVariables.set('last', pm.iterationData.get('n'))"]}}]);
+    app.backend.send(Command::Import(json!({"info": {"name": "C", "schema": "v2.1.0"}, "variable": [{"key": "host", "value": host}], "item": [
+        {"name": "F", "item": [{"name": "A", "event": script, "request": "http://{{host}}/a?n={{n}}"}, {"name": "G", "item": [{"name": "B", "request": "http://{{host}}/b"}]}]},
+        {"name": "Outside", "request": "http://{{host}}/outside"}]}).to_string()));
+    let (collection, folder) = app
+        .wait(|e| {
+            if let Event::Collections(c) = e {
+                Some((c[0].id.clone(), c[0].rows[0].id.clone()))
+            } else {
+                None
+            }
+        })
+        .await;
+    let options = RunSettings {
+        data: "n\n1\n2\n".into(),
+        ..Default::default()
+    };
+    app.backend.send(Command::Run {
+        tab: 5,
+        collection: collection.clone(),
+        item: Some(folder),
+        environment: None,
+        options: options.clone(),
+    });
+    let mut names = vec![];
+    let error = app
+        .wait(|e| match e {
+            Event::RunStep { tab: 5, step } => {
+                names.push((step.name.clone(), step.iteration, step.failures()));
+                None
+            }
+            Event::RunDone { tab: 5, error } => Some(error.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(error, None);
+    assert_eq!(
+        names,
+        [
+            ("A".into(), 0, 0),
+            ("B".into(), 0, 0),
+            ("A".into(), 1, 1),
+            ("B".into(), 1, 0)
+        ]
+    );
+    assert_eq!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.path.clone())
+            .collect::<Vec<_>>(),
+        ["/a?n=1", "/b", "/a?n=2", "/b"]
+    );
+    app.backend.send(Command::Variables {
+        tab: 5,
+        item_id: None,
+        collection: Some(collection.clone()),
+        environment: None,
+    });
+    let last = app
+        .wait(|e| {
+            if let Event::Variables { variables, .. } = e {
+                variables.iter().find(|v| v.name == "last").cloned()
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(last.value, "2");
+
+    // Unusable data is reported instead of being ignored.
+    app.backend.send(Command::Run {
+        tab: 6,
+        collection,
+        item: None,
+        environment: None,
+        options: RunSettings {
+            data: "{}".into(),
+            ..Default::default()
+        },
+    });
+    let error = app
+        .wait(|e| {
+            if let Event::RunDone { tab: 6, error } = e {
+                Some(error.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert!(error.unwrap().contains("array"));
+}
+
+#[tokio::test]
+async fn a_run_can_be_stopped() {
+    let (host, _) = start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path());
+    app.backend
+        .send(Command::Import(collection(&host).to_string()));
+    let collection = app
+        .wait(|e| {
+            if let Event::Collections(c) = e {
+                Some(c[0].id.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    let options = RunSettings {
+        iterations: Some(1000),
+        delay_ms: 20,
+        ..Default::default()
+    };
+    app.backend.send(Command::Run {
+        tab: 5,
+        collection,
+        item: None,
+        environment: None,
+        options,
+    });
+    app.wait(|e| matches!(e, Event::RunStep { .. }).then_some(()))
+        .await;
+    app.backend.send(Command::Cancel(5));
+    let error = app
+        .wait(|e| {
+            if let Event::RunDone { error, .. } = e {
+                Some(error.clone())
+            } else {
+                None
+            }
+        })
+        .await;
+    assert_eq!(error.as_deref(), Some("stopped"));
 }

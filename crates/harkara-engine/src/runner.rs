@@ -53,7 +53,8 @@ pub enum RunEvent {
     Response(Arc<Response>),
     RequestError(String),
     Skipped,
-    ItemDone,
+    /// The finished request, without its body.
+    ItemDone(Arc<Execution>),
 }
 
 /// The outcome of one request. Bodies are only in [`RunEvent::Response`], so long runs stay small.
@@ -127,7 +128,7 @@ async fn execute(
     let mut next = take(&mut out, phase);
     if out.skipped {
         emit(RunEvent::Skipped);
-        emit(RunEvent::ItemDone);
+        emit(RunEvent::ItemDone(Arc::new(out.clone())));
         return (out, next);
     }
     match transfer(session, &item).await {
@@ -144,7 +145,7 @@ async fn execute(
             out.request_error = Some(message);
         }
     }
-    emit(RunEvent::ItemDone);
+    emit(RunEvent::ItemDone(Arc::new(out.clone())));
     (out, next)
 }
 

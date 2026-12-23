@@ -451,3 +451,21 @@ fn notifications_do_not_cover_the_send_button(cx: &mut TestAppContext) {
         assert!(!notes[0].bounds().intersects(&w.find("send").bounds()));
     });
 }
+
+#[gpui_kit::test]
+fn a_collection_can_be_run(cx: &mut TestAppContext) {
+    let (_rt, host, log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(collection(&host));
+    ui.wait_for("Collection Shop");
+    ui.mouse("Collection Shop", MouseButton::Right);
+    ui.click_label("Run");
+    ui.wait_for("Run Shop");
+    ui.fill("iterations", "2");
+    ui.click("run");
+    ui.wait_for("Finished: 4 requests, 2 passed, 2 failed");
+    assert_eq!(log.lock().unwrap().len(), 4);
+    assert!(ui.has("Iteration 2: List users, failed"));
+    assert!(ui.has("Iteration 2: Create order, passed"));
+}

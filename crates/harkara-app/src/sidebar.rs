@@ -92,6 +92,10 @@ impl Harkara {
                     .child(div().truncate().child(name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggled, true, cx)))
                     .context_menu(move |menu, _, _| {
+                        let (i, n) = (id.clone(), name.clone());
+                        let menu = entry(menu, &app, "Run", move |a, window, cx| {
+                            a.open_runner(i.clone(), None, n.clone(), window, cx);
+                        });
                         let new_item = |item: serde_json::Value| {
                             let id = id.clone();
                             move |a: &mut Harkara, _: &mut Window, _: &mut Context<Harkara>| {
@@ -162,6 +166,10 @@ impl Harkara {
                     }))
                     .context_menu(move |mut menu, _, _| {
                         if is_folder {
+                            let (c, i, n) = (collection.clone(), id.clone(), name.clone());
+                            menu = entry(menu, &app, "Run", move |a, window, cx| {
+                                a.open_runner(c.clone(), Some(i.clone()), n.clone(), window, cx);
+                            });
                             for (label, item) in [
                                 ("Add request", json!({"name": "New request", "request": {"method": "GET", "header": [], "url": ""}})),
                                 ("Add folder", json!({"name": "New folder", "item": []})),

@@ -1,9 +1,11 @@
 //! Import and export of collections, environments and cURL commands.
 
 pub mod curl;
+mod data;
 mod environment;
 mod postman;
 
+pub use data::parse_data;
 pub use environment::Environment;
 pub use postman::{export_v21, import_collection, V21_SCHEMA};
 

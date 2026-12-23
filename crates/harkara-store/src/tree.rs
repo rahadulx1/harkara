@@ -264,8 +264,8 @@ impl Store {
         Ok(tx.commit()?)
     }
 
-    /// Copies an item to just after itself.
-    pub fn duplicate_item(&mut self, id: &str) -> Result<String> {
+    /// The JSON of a request, or of a folder with everything in it.
+    pub fn item_with_contents(&self, id: &str) -> Result<Value> {
         let sql = "SELECT collection_id FROM items WHERE id = ?1";
         let collection: Option<String> = self.db.query_row(sql, [id], |r| r.get(0)).optional()?;
         let rows = self.tree(&collection.ok_or(StoreError::NotFound)?)?;
@@ -285,8 +285,14 @@ impl Store {
             }
             Ok(content)
         }
-        let mut content = copy(self, &rows, start)?;
-        content["name"] = format!("{} Copy", rows[start].name).into();
+        copy(self, &rows, start)
+    }
+
+    /// Copies an item to just after itself.
+    pub fn duplicate_item(&mut self, id: &str) -> Result<String> {
+        let mut content = self.item_with_contents(id)?;
+        let name = content["name"].as_str().unwrap_or_default();
+        content["name"] = format!("{name} Copy").into();
         self.add_item(Place::After(id), &content)
     }
 

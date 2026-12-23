@@ -76,7 +76,7 @@ impl Terminal {
             RunEvent::Assertion(a) => {
                 println!("  {} {}", self.paint("32", "✓"), printable(&a.name))
             }
-            RunEvent::Iteration(_) | RunEvent::ItemDone => {}
+            RunEvent::Iteration(_) | RunEvent::ItemDone(_) => {}
         }
     }
 

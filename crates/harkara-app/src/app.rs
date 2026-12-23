@@ -3,6 +3,7 @@
 use crate::{
     action_button, method_color,
     request::{RequestEvent, RequestTab},
+    runner::{RunnerEvent, RunnerTab},
     table::{Table, TableEvent, TableKind},
     CloseTab, CopyAsCurl, Import, NewTab, NextTab, PreviousTab, SaveRequest, Search, SendRequest,
     ToggleConsole,
@@ -50,6 +51,7 @@ pub(crate) enum Side {
 pub(crate) enum Content {
     Request(Entity<RequestTab>),
     Environment(EnvironmentTab),
+    Runner(Entity<RunnerTab>),
 }
 
 pub(crate) struct EnvironmentTab {
@@ -241,6 +243,17 @@ impl Harkara {
                 }
                 self.ask_variables(cx);
             }
+            Event::RunStep { tab, step } => {
+                if let Some(runner) = self.runner(tab) {
+                    runner.update(cx, |r, cx| r.step(step, cx));
+                }
+            }
+            Event::RunDone { tab, error } => {
+                if let Some(runner) = self.runner(tab) {
+                    runner.update(cx, |r, cx| r.done(error, cx));
+                }
+                self.ask_variables(cx);
+            }
             Event::Variables { tab, variables } => {
                 if let Some(request) = self.request(tab) {
                     request.update(cx, |t, cx| t.set_variables(variables, cx));
@@ -323,8 +336,51 @@ impl Harkara {
             .find(|t| t.id == id)
             .and_then(|t| match &t.content {
                 Content::Request(r) => Some(r.clone()),
-                Content::Environment(_) => None,
+                _ => None,
             })
+    }
+
+    fn runner(&self, id: u64) -> Option<Entity<RunnerTab>> {
+        self.tabs
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| match &t.content {
+                Content::Runner(r) => Some(r.clone()),
+                _ => None,
+            })
+    }
+
+    /// Opens a tab to run a collection or one of its folders.
+    pub(crate) fn open_runner(
+        &mut self,
+        collection: String,
+        item: Option<String>,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.next_tab;
+        self.next_tab += 1;
+        let tab = cx.new(|cx| RunnerTab::new(collection, item, name, window, cx));
+        let changes = cx.subscribe(&tab, move |this, tab, event, cx| match event {
+            RunnerEvent::Start(options) => {
+                let tab = tab.read(cx);
+                this.send(Command::Run {
+                    tab: id,
+                    collection: tab.collection.clone(),
+                    item: tab.item.clone(),
+                    environment: this.environment.clone(),
+                    options: options.clone(),
+                });
+            }
+            RunnerEvent::Stop => this.send(Command::Cancel(id)),
+        });
+        self.tabs.push(Tab {
+            id,
+            content: Content::Runner(tab),
+            _changes: vec![changes],
+        });
+        self.activate(self.tabs.len() - 1, window, cx);
     }
 
     pub(crate) fn active_request(&self) -> Option<(u64, Entity<RequestTab>)> {
@@ -371,7 +427,7 @@ impl Harkara {
     ) {
         let same = |t: &Tab| match &t.content {
             Content::Request(r) => item_id.is_some() && r.read(cx).item_id == item_id,
-            Content::Environment(_) => false,
+            _ => false,
         };
         if let Some(index) = self.tabs.iter().position(same) {
             self.activate(index, window, cx);
@@ -482,6 +538,7 @@ impl Harkara {
             self.send(Command::Variables {
                 tab,
                 item_id: request.read(cx).item_id.clone(),
+                collection: None,
                 environment: self.environment.clone(),
             });
         }
@@ -671,6 +728,9 @@ impl Harkara {
             .enumerate()
             .map(|(index, tab)| {
                 let (title, method, changed) = match &tab.content {
+                    Content::Runner(r) => {
+                        (format!("Run {}", r.read(cx).name), String::new(), false)
+                    }
                     Content::Request(r) => {
                         let r = r.read(cx);
                         (
@@ -797,6 +857,7 @@ impl Harkara {
                 )
                 .child(div().id("environment-table").flex_1().min_h_0().overflow_y_scroll().child(e.table.clone()))
                 .into_any_element(),
+            Some(Content::Runner(runner)) => runner.clone().into_any_element(),
             None => div().into_any_element(),
         }
     }

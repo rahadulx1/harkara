@@ -4,6 +4,7 @@ mod app;
 mod dialogs;
 mod request;
 mod response;
+mod runner;
 mod sidebar;
 mod table;
 
