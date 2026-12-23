@@ -10,10 +10,7 @@ publish = false
 [workspace.dependencies]
 harkara-model = { path = "crates/harkara-model" }
 harkara-vars = { path = "crates/harkara-vars" }
-harkara-formats = { path = "crates/harkara-formats" }
-harkara-http = { path = "crates/harkara-http" }
 echo-server = { path = "tests/echo-server" }
-serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "time", "io-util", "sync", "fs"] }
 base64 = "0.22"
@@ -23,3 +20,9 @@ thiserror = "2"
 debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
+# QuickJS and the hashes are unusably slow without optimization.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
+[profile.release]
+lto = "thin"
+strip = true
