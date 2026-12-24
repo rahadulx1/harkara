@@ -773,6 +773,8 @@ fn a_websocket_tab_talks_and_comes_back(cx: &mut TestAppContext) {
     });
 }
 
+// Linux has no preview: see docs/decisions.md.
+#[cfg(any(target_os = "macos", windows))]
 #[gpui_kit::test]
 fn a_visualizer_opens_by_itself(cx: &mut TestAppContext) {
     let (_runtime, host, _log) = server();
