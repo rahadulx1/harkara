@@ -20,7 +20,7 @@ target/release/harkara-desktop      # the window
 target/release/harkara --help       # the command line tool
 ```
 
-It has been built and used on macOS on Apple silicon. CI is set up for Linux and Windows, but has not run yet.
+CI builds and tests it on macOS, Windows and Linux. The window has been used by hand on macOS on Apple silicon only.
 
 ## Command line
 

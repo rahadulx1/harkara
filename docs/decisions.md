@@ -83,7 +83,7 @@ What was decided where `plan.md` left room or did not hold up, and what it costs
 
 ## Releases
 
-- `packaging/macos.sh` was run and its result opened. The Linux script, the Windows installer and the "Release" workflow were never run.
+- `packaging/macos.sh` was run and its result opened. The "Release" workflow built the Linux and Windows installers, but nobody has installed them yet.
 - Signing needs certificates of the owner: `MACOS_IDENTITY` and `NOTARY_PROFILE` for macOS, and a code signing certificate for Windows.
 - Automatic updates need a place for the files and a signing key that only the owner has, so there are none. An updater without both would be a way in for attackers.
 - Crashes are noted on this computer only: version, system, place in the code and call stack, without the message, which may contain data.
