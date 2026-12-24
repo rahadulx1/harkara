@@ -37,6 +37,8 @@ fn run(language: Language, code: &str, dir: &Path) -> Option<()> {
     }
     let out = Command::new(program)
         .args(arguments)
+        // Older Java versions read source files in the code page of Windows.
+        .env("JAVA_TOOL_OPTIONS", "-Dfile.encoding=UTF-8")
         .current_dir(dir)
         .output()
         .unwrap();
@@ -114,6 +116,8 @@ async fn check(language: Language) {
     assert_eq!(got.body, b"\x00file\xff");
 }
 
+// curl on Windows takes arguments in the code page of the system, which has no emoji.
+#[cfg(not(windows))]
 #[tokio::test]
 async fn curl_code_works() {
     check(Language::Curl).await;

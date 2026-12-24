@@ -1,7 +1,10 @@
 //! The colors of the window. The default dark theme is nearly black, with outlines that are hard to
 //! see, so surfaces are lifted and every outline stands out from them.
 
-use gpui_kit::{component::Theme, rgb, App, Hsla};
+use gpui_kit::{
+    component::{scroll::ScrollbarMode, Theme},
+    rgb, App, Hsla,
+};
 use std::sync::Arc;
 
 pub fn apply(cx: &mut App) {
@@ -53,6 +56,9 @@ pub fn apply(cx: &mut App) {
         t.foreground = pick(0xeceef1, 0x1d2026);
         t.muted_foreground = pick(0xa9b0bc, 0x5b6370);
         t.table_head_foreground = t.muted_foreground;
+
+        // Hidden scrollbars make long lines look cut off.
+        t.scrollbar_mode = ScrollbarMode::Always;
 
         t.ring = pick(0x6b9cf2, 0x2563d8);
         t.primary = blue;

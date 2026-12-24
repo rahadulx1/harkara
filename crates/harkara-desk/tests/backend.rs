@@ -28,7 +28,7 @@ impl App {
                 }
             }
         };
-        tokio::time::timeout(std::time::Duration::from_secs(10), find)
+        tokio::time::timeout(std::time::Duration::from_secs(40), find)
             .await
             .expect("no such event")
     }

@@ -8,13 +8,14 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{Editor, EditorState, Input, InputEvent, InputState},
         popover::Popover,
+        scroll::Scrollbar,
         ActiveTheme, Selectable, Sizable, WindowExt,
     },
     div, img,
     prelude::*,
     px, uniform_list, Anchor, AnyElement, App, ClipboardItem, Context, Entity, HighlightStyle,
-    Image, ImageFormat, ScrollStrategy, SharedString, StyledText, Subscription,
-    UniformListScrollHandle, Window,
+    Image, ImageFormat, ListHorizontalSizingBehavior, ScrollStrategy, SharedString, StyledText,
+    Subscription, UniformListScrollHandle, Window,
 };
 use harkara_desk::{assist::json_colors, backend::Outcome, document::Document, preview::Page};
 use harkara_http::{Response, SetCookie, Timing};
@@ -266,7 +267,10 @@ impl ResponsePane {
         let response = self.outcome.as_ref().and_then(|o| o.response.as_deref());
         let kind = response.map(content_type).unwrap_or_default();
         let is_json = self.outcome.as_ref().is_some_and(|o| o.pretty.is_some());
+        let wrap = self.mode != Mode::Raw;
         let language = match kind {
+            // Raw is the text as it came, without colors.
+            _ if self.mode == Mode::Raw => "text",
             _ if is_json => "json",
             k if k.contains("html") || k.contains("xml") => "html",
             k if k.contains("javascript") => "javascript",
@@ -274,6 +278,7 @@ impl ResponsePane {
         };
         self.editor.update(cx, |s, cx| {
             s.set_highlighter(language, cx);
+            s.set_soft_wrap(wrap, window, cx);
             s.set_value(text, window, cx);
         });
     }
@@ -341,7 +346,8 @@ impl ResponsePane {
         let current = self.matches.get(self.current).copied();
         let font = theme.mono_font_family.clone();
         let digits = document.len().to_string().len() as f32;
-        uniform_list("response-lines", document.len(), move |range, _, _| {
+        let widest = document.widest();
+        let list = uniform_list("response-lines", document.len(), move |range, _, _| {
             range
                 .map(|index| {
                     let line = document.line(index).replace('\t', "    ");
@@ -370,11 +376,18 @@ impl ResponsePane {
                 })
                 .collect()
         })
+        .with_width_from_item(Some(widest))
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .track_scroll(&self.scroll)
         .font_family(font)
         .text_size(px(12.))
-        .size_full()
-        .into_any_element()
+        .size_full();
+        div()
+            .relative()
+            .size_full()
+            .child(list)
+            .child(Scrollbar::new(&self.scroll))
+            .into_any_element()
     }
 
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {

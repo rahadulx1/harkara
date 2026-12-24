@@ -168,11 +168,13 @@ async fn files_are_sent_from_the_working_directory_only() {
     let (h, log) = start().await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "hello").unwrap();
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    let outside = outside.path().to_str().unwrap();
     let mut s = Session::default();
     s.settings.working_dir = dir.path().into();
     s.settings.allow_outside_files = false;
     let body = |src: &str| json!({"method": "POST", "url": format!("http://{h}/post"), "body": {"mode": "file", "file": {"src": src}}});
-    let (sum, _) = go(&mut s, json!([{"name": "in", "request": body("a.txt")}, {"name": "out", "request": body("/etc/hosts")}, {"name": "dots", "request": body("../../etc/hosts")}]), RunOptions::default()).await;
+    let (sum, _) = go(&mut s, json!([{"name": "in", "request": body("a.txt")}, {"name": "out", "request": body(outside)}, {"name": "dots", "request": body("../../etc/hosts")}]), RunOptions::default()).await;
     let log = log.lock().unwrap();
     assert_eq!(log[0].body, b"hello");
     assert_eq!(log.len(), 1, "files outside the directory must not be sent");

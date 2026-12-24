@@ -43,6 +43,15 @@ fn search_returns_lines_and_ignores_case() {
     assert!(d.search("nope").is_empty());
 }
 
+#[test]
+fn the_widest_line_is_known() {
+    let widest = |text: &str| Document::new(text.as_bytes().to_vec()).widest();
+    assert_eq!(widest(""), 0);
+    assert_eq!(widest("a\nlonger\nbb"), 1);
+    assert_eq!(widest("123456\n\t\t1"), 1);
+    assert_eq!(widest("1234567\n你好你"), 0);
+}
+
 /// The plan allows 300 ms for the first screen of a 50 MB response and 500 ms for a search.
 #[test]
 fn fifty_megabytes_are_fast() {

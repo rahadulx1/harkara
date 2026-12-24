@@ -21,6 +21,7 @@ pub struct Document {
     source: Source,
     /// Where each line starts.
     starts: Vec<usize>,
+    widest: usize,
 }
 
 impl Document {
@@ -36,8 +37,10 @@ impl Document {
         let mut document = Self {
             source,
             starts: vec![],
+            widest: 0,
         };
         document.starts = line_starts(document.bytes());
+        document.widest = widest(document.bytes(), &document.starts);
         document
     }
 
@@ -52,6 +55,11 @@ impl Document {
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.starts.len()
+    }
+
+    /// The line that takes the most room, which decides how far a list scrolls sideways.
+    pub fn widest(&self) -> usize {
+        self.widest
     }
 
     /// A line without its line break.
@@ -95,6 +103,28 @@ impl Document {
         }
         out
     }
+}
+
+fn widest(bytes: &[u8], starts: &[usize]) -> usize {
+    let columns = |b: &u8| match b {
+        b'\t' => 4,
+        // Only the first byte of a character counts, and wide ones have three or more.
+        0x80..=0xBF => 0,
+        0xE0.. => 2,
+        _ => 1usize,
+    };
+    let (mut best, mut most) = (0, 0);
+    for (i, &start) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).copied().unwrap_or(bytes.len());
+        // No byte takes more than four columns, so most lines need no count.
+        if (end - start) * 4 > most {
+            let width = bytes[start..end].iter().map(columns).sum();
+            if width > most {
+                (best, most) = (i, width);
+            }
+        }
+    }
+    best
 }
 
 fn line_starts(bytes: &[u8]) -> Vec<usize> {
