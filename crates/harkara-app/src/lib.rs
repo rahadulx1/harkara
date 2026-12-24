@@ -11,6 +11,7 @@ mod response;
 mod runner;
 mod sidebar;
 mod table;
+mod theme;
 mod tool;
 
 pub use app::{Harkara, Launch};
@@ -22,7 +23,9 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         ActiveTheme, Selectable, Sizable,
     },
-    App, ElementId, Hsla, KeyBinding, Role, SharedString,
+    div,
+    prelude::*,
+    px, App, Div, ElementId, Hsla, KeyBinding, Role, SharedString,
 };
 use harkara_desk::assist::Color;
 use std::path::PathBuf;
@@ -40,6 +43,8 @@ actions!(
         ToggleConsole,
         CopyAsCurl,
         ShowCode,
+        ManageCookies,
+        LoadTest,
         Import,
         AcceptVariable,
         CloseVariables,
@@ -137,6 +142,25 @@ pub(crate) fn tab_button(id: &'static str, label: impl Into<SharedString>, on: b
         .label(label)
         .selected(on)
         .aria_selected(on)
+}
+
+/// Marks a tab that has something set.
+pub(crate) fn dot(cx: &App) -> Div {
+    div()
+        .size(px(6.))
+        .flex_none()
+        .rounded_full()
+        .bg(cx.theme().success)
+}
+
+/// One cell of a table with visible lines. The first cell of a row has no line before it.
+pub(crate) fn cell(first: bool, cx: &App) -> Div {
+    div()
+        .h_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .when(!first, |d| d.border_l_1().border_color(cx.theme().border))
 }
 
 pub(crate) fn action_button(

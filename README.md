@@ -5,6 +5,11 @@ sends no telemetry. It is written in Rust, with a desktop window and a command l
 
 Harkara is not made by or connected with Postman.
 
+## Download
+
+Installers for macOS, Windows and Linux are on the [releases page](https://github.com/rahadulx1/harkara/releases).
+They are not signed yet, so macOS and Windows warn before the first start.
+
 ## Build
 
 Install [Rust](https://rustup.rs) (stable), then:

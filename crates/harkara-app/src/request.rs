@@ -1,13 +1,14 @@
 //! A request tab: the builder on top and the response below.
 
 use crate::{
-    action_button,
+    action_button, dot,
     explorer::{Explorer, Insert},
     method_color,
     response::ResponsePane,
     tab_button,
     table::{Table, TableEvent, TableKind},
-    AcceptVariable, CloseVariables, NextVariable, PreviousVariable, ShowCode, SideBySide,
+    AcceptVariable, CloseVariables, ManageCookies, NextVariable, PreviousVariable, SaveRequest,
+    ShowCode, SideBySide,
 };
 use gpui_kit::{
     anchored,
@@ -20,6 +21,7 @@ use gpui_kit::{
             CompletionProvider, Editor, EditorState, Input, InputEvent, InputState, Rope, RopeExt,
         },
         menu::{DropdownMenu, PopupMenuItem},
+        radio::Radio,
         resizable::{h_resizable, resizable_panel, v_resizable},
         ActiveTheme, Disableable, Selectable, Sizable, WindowExt,
     },
@@ -968,6 +970,7 @@ impl RequestTab {
         div()
             .flex()
             .gap_2()
+            .items_center()
             .p_3()
             .child(button)
             .child(
@@ -977,6 +980,10 @@ impl RequestTab {
                     .child(Input::new(&self.url).id("url").aria_label("Request URL")),
             )
             .child(send)
+            .child(
+                action_button("save-request", IconName::Save, "Save the request")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(SaveRequest), cx)),
+            )
             .child(
                 action_button("show-code", IconName::CodeXml, "Show as code")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowCode), cx)),
@@ -1182,11 +1189,10 @@ impl RequestTab {
             .into_iter()
             .enumerate()
             .map(|(i, (kind, label))| {
-                Button::new(("body-kind", i))
-                    .xsmall()
-                    .ghost()
+                Radio::new(("body-kind", i))
+                    .small()
                     .label(label)
-                    .selected(self.draft.body == kind)
+                    .checked(self.draft.body == kind)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.draft.set_body(kind);
                         this.edited(cx);
@@ -1196,9 +1202,12 @@ impl RequestTab {
         let mut bar = div()
             .flex()
             .items_center()
-            .gap_1()
-            .px_2()
-            .h(px(34.))
+            .flex_wrap()
+            .gap_x_4()
+            .gap_y_1()
+            .px_3()
+            .py_1()
+            .min_h(px(36.))
             .children(kinds);
         if self.draft.body == BodyKind::Raw {
             let current = LANGUAGES.iter().find(|(l, _)| *l == self.draft.language);
@@ -1472,43 +1481,46 @@ impl Render for RequestTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let counted = |name: &str, n: usize| match n {
             0 => name.to_owned(),
-            n => format!("{name} ({n})"),
+            n => format!("{name} {n}"),
         };
         let params = self.params.read(cx).count() + self.path.read(cx).count();
         let headers = self.headers.read(cx).count();
-        let marked = |name: &str, on: bool| {
-            if on {
-                format!("{name} •")
-            } else {
-                name.to_owned()
-            }
-        };
         let has_script = !self.draft.before.is_empty() || !self.draft.after.is_empty();
         let sections = [
-            ("section-params", counted("Params", params), Section::Params),
+            (
+                "section-params",
+                counted("Params", params),
+                params > 0,
+                Section::Params,
+            ),
             (
                 "section-auth",
-                marked("Auth", self.draft.auth_kind() != "inherit"),
+                "Auth".to_owned(),
+                self.draft.auth_kind() != "inherit",
                 Section::Auth,
             ),
             (
                 "section-headers",
                 counted("Headers", headers),
+                headers > 0,
                 Section::Headers,
             ),
             (
                 "section-body",
-                marked("Body", self.draft.body != BodyKind::None),
+                "Body".to_owned(),
+                self.draft.body != BodyKind::None,
                 Section::Body,
             ),
             (
                 "section-scripts",
-                marked("Scripts", has_script),
+                "Scripts".to_owned(),
+                has_script,
                 Section::Scripts,
             ),
             (
                 "section-settings",
-                marked("Settings", !self.draft.behavior.is_empty()),
+                "Settings".to_owned(),
+                !self.draft.behavior.is_empty(),
                 Section::Settings,
             ),
         ];
@@ -1517,6 +1529,7 @@ impl Render for RequestTab {
             (
                 "section-variables",
                 "Variables".to_owned(),
+                false,
                 Section::Variables,
             )
         });
@@ -1528,13 +1541,13 @@ impl Render for RequestTab {
                 let shared = [Section::Variables, Section::Auth, Section::Scripts];
                 !is_parent || shared.contains(section)
             })
-            .map(|(id, label, section)| {
-                tab_button(id, label, self.section == section).on_click(cx.listener(
-                    move |this, _, _, cx| {
+            .map(|(id, label, on, section)| {
+                tab_button(id, label, self.section == section)
+                    .when(on, |b| b.child(dot(cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.section = section;
                         cx.notify();
-                    },
-                ))
+                    }))
             })
             .collect();
         let content = match self.section {
@@ -1564,12 +1577,25 @@ impl Render for RequestTab {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .gap_1()
                     .px_2()
-                    .h(px(34.))
+                    .h(px(36.))
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .children(tabs),
+                    .children(tabs)
+                    .child(div().flex_1())
+                    .when(!is_parent, |d| {
+                        d.child(
+                            Button::new("request-cookies")
+                                .small()
+                                .link()
+                                .label("Cookies")
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(ManageCookies), cx)
+                                }),
+                        )
+                    }),
             )
             .child(
                 div()

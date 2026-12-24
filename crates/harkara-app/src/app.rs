@@ -9,8 +9,8 @@ use crate::{
     sidebar::DragLabel,
     table::{Table, TableEvent, TableKind},
     tool::{ToolKind, ToolTab, ToolTabEvent},
-    CloseTab, CopyAsCurl, Import, NewTab, NextTab, PreviousTab, SaveRequest, Search, SendRequest,
-    ShowCode, SideBySide, ToggleConsole,
+    CloseTab, CopyAsCurl, Import, LoadTest, ManageCookies, NewTab, NextTab, PreviousTab,
+    SaveRequest, Search, SendRequest, ShowCode, SideBySide, ToggleConsole,
 };
 use futures_util::StreamExt;
 use gpui_kit::{
@@ -482,6 +482,7 @@ impl Harkara {
             Some("dark") => Theme::change(ThemeMode::Dark, Some(window), cx),
             _ => Theme::sync_system_appearance(Some(window), cx),
         }
+        crate::theme::apply(cx);
         // The top right corner holds the Send button.
         cx.set_global(SideBySide(self.settings["sideBySide"] == true));
         Theme::update(cx, |t| t.notification.placement = Anchor::BottomRight);
@@ -1046,6 +1047,29 @@ impl Harkara {
         }
     }
 
+    /// Opens a load test of the saved request.
+    fn load_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, request)) = self.active_request() else {
+            return;
+        };
+        let (item, name, changed) = {
+            let r = request.read(cx);
+            (r.item_id.clone(), r.title(), r.is_changed())
+        };
+        let owner = self
+            .collections
+            .iter()
+            .find(|c| c.rows.iter().any(|r| Some(&r.id) == item.as_ref()));
+        let Some(collection) = owner.map(|c| c.id.clone()).filter(|_| !changed) else {
+            window.push_notification(
+                "Save the request first. A load test sends the saved one.",
+                cx,
+            );
+            return;
+        };
+        self.open_tool(ToolKind::Load { collection, item }, &name, window, cx);
+    }
+
     fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self
             .environments
@@ -1493,6 +1517,10 @@ impl Render for Harkara {
                 cx.listener(|this, _: &CopyAsCurl, window, cx| this.copy_as_curl(window, cx)),
             )
             .on_action(cx.listener(|this, _: &ShowCode, window, cx| this.show_code(window, cx)))
+            .on_action(cx.listener(|this, _: &LoadTest, window, cx| this.load_test(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &ManageCookies, window, cx| this.open_cookies(window, cx)),
+            )
             .child(self.render_top_bar(cx))
             .child(div().flex_1().min_h_0().child(middle))
             .child(self.render_bottom_bar(cx))

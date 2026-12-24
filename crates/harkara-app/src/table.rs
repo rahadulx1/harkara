@@ -1,5 +1,6 @@
 //! The key-value table used for parameters, headers, forms and environments.
 
+use crate::cell;
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -10,9 +11,12 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, Context, Entity, EventEmitter, PathPromptOptions, Subscription, Window,
+    px, Context, Entity, EventEmitter, PathPromptOptions, Pixels, Subscription, Window,
 };
 use harkara_desk::draft::{bulk_text, parse_bulk, Row};
+
+/// The width of the first and last column, which hold a checkbox and a button.
+const EDGE: Pixels = px(34.);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum TableKind {
@@ -218,7 +222,7 @@ impl Table {
             TableKind::PathVariables => ["Path variable", "Path value", "Description"],
             _ => ["Key", "Value", "Description"],
         };
-        let cell = |column: usize| {
+        let input = |column: usize| {
             div().flex_1().min_w_0().child(
                 Input::new(&line.inputs[column])
                     .small()
@@ -228,19 +232,19 @@ impl Table {
             )
         };
         let file = line.row.file;
+        let editable = self.kind != TableKind::PathVariables && !blank;
         div()
             .id(("line", index))
             .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
             .h(px(32.))
-            .border_b_1()
+            .border_t_1()
             .border_color(cx.theme().border)
             .child(
-                div()
-                    .w(px(22.))
-                    .when(self.kind != TableKind::PathVariables && !blank, |d| {
+                cell(true, cx)
+                    .w(EDGE)
+                    .flex_none()
+                    .justify_center()
+                    .when(editable, |d| {
                         d.child(
                             Checkbox::new(("enabled", index))
                                 .accessibility_label("Enabled")
@@ -252,55 +256,63 @@ impl Table {
                         )
                     }),
             )
-            .child(cell(0))
-            .when(self.kind == TableKind::Form && !blank, |d| {
-                d.child(
-                    Button::new(("type", index))
-                        .xsmall()
-                        .ghost()
-                        .label(if file { "File" } else { "Text" })
-                        .tooltip("Switch between text and file")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.edit(index, cx, |r| r.file = !r.file);
-                        })),
-                )
-            })
-            .child(cell(1))
-            .when(self.kind == TableKind::Form && file, |d| {
-                d.child(
-                    Button::new(("choose", index))
-                        .xsmall()
-                        .label("Choose")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.choose_file(index, window, cx)
-                        })),
-                )
-            })
-            .child(cell(2))
-            .when(self.kind == TableKind::Environment && !blank, |d| {
-                let (icon, tip) = match file {
-                    true => (IconName::EyeOff, "Secret: hidden here"),
-                    false => (IconName::Eye, "Make this a secret"),
-                };
-                d.child(
-                    Button::new(("secret", index))
-                        .xsmall()
-                        .ghost()
-                        .icon(icon)
-                        .accessibility_label("Secret")
-                        .tooltip(tip)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(line) = this.lines.get(index) {
-                                line.mask(!line.row.file, window, cx);
-                            }
-                            this.edit(index, cx, |r| r.file = !r.file);
-                        })),
-                )
-            })
+            .child(cell(false, cx).flex_1().child(input(0)).when(
+                self.kind == TableKind::Form && !blank,
+                |d| {
+                    d.child(
+                        Button::new(("type", index))
+                            .xsmall()
+                            .ghost()
+                            .label(if file { "File" } else { "Text" })
+                            .tooltip("Switch between text and file")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit(index, cx, |r| r.file = !r.file);
+                            })),
+                    )
+                },
+            ))
+            .child(cell(false, cx).flex_1().child(input(1)).when(
+                self.kind == TableKind::Form && file,
+                |d| {
+                    d.child(
+                        Button::new(("choose", index))
+                            .xsmall()
+                            .label("Choose")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.choose_file(index, window, cx)
+                            })),
+                    )
+                },
+            ))
+            .child(cell(false, cx).flex_1().child(input(2)).when(
+                self.kind == TableKind::Environment && !blank,
+                |d| {
+                    let (icon, tip) = match file {
+                        true => (IconName::EyeOff, "Secret: hidden here"),
+                        false => (IconName::Eye, "Make this a secret"),
+                    };
+                    d.child(
+                        Button::new(("secret", index))
+                            .xsmall()
+                            .ghost()
+                            .icon(icon)
+                            .accessibility_label("Secret")
+                            .tooltip(tip)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(line) = this.lines.get(index) {
+                                    line.mask(!line.row.file, window, cx);
+                                }
+                                this.edit(index, cx, |r| r.file = !r.file);
+                            })),
+                    )
+                },
+            ))
             .child(
-                div()
-                    .w(px(24.))
-                    .when(self.kind != TableKind::PathVariables && !blank, |d| {
+                cell(false, cx)
+                    .w(EDGE)
+                    .flex_none()
+                    .justify_center()
+                    .when(editable, |d| {
                         d.child(
                             Button::new(("remove", index))
                                 .xsmall()
@@ -317,6 +329,23 @@ impl Table {
                         )
                     }),
             )
+    }
+
+    fn render_head(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let names = match self.kind {
+            TableKind::Environment => ["Variable", "Shared value", "Local value"],
+            _ => ["Key", "Value", "Description"],
+        };
+        div()
+            .flex()
+            .h(px(28.))
+            .bg(theme.table_head)
+            .text_xs()
+            .text_color(theme.table_head_foreground)
+            .child(cell(true, cx).w(EDGE).flex_none())
+            .children(names.map(|name| cell(false, cx).flex_1().px_2().child(name)))
+            .child(cell(false, cx).w(EDGE).flex_none())
     }
 }
 
@@ -378,7 +407,17 @@ impl Render for Table {
                         .h(px(220.))
                         .child(Textarea::new(state).aria_label("Bulk edit").h(px(210.))),
                 ),
-                None => d.children(lines),
+                None => d.child(
+                    div()
+                        .mx_3()
+                        .mb_3()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .rounded(cx.theme().radius)
+                        .overflow_hidden()
+                        .child(self.render_head(cx))
+                        .children(lines),
+                ),
             })
     }
 }

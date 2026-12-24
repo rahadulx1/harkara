@@ -978,3 +978,42 @@ fn the_response_can_be_beside_the_request(cx: &mut TestAppContext) {
         after.x > before.x && after.y < before.y
     });
 }
+
+#[gpui_kit::test]
+fn a_response_shows_its_cookies_and_connection(cx: &mut TestAppContext) {
+    let (_runtime, host, _log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.fill("url", &format!("http://{host}/cookies/set?sid=abc"));
+    ui.send();
+    ui.click("response-cookies");
+    ui.wait_for("Cookie sid=abc");
+    ui.click("network");
+    ui.wait_for(&format!("Remote address: {host}"));
+    ui.wait_for("TLS: not used");
+    ui.press("escape");
+    ui.click("load-test");
+    ui.until("it asks to save first", |w, _| {
+        !w.find_all_by_role(gpui_kit::Role::Alert).is_empty()
+    });
+    assert!(ui.act(|w, _| w.try_find("tool-run").is_none()));
+}
+
+#[gpui_kit::test]
+fn a_saved_request_opens_a_load_test_from_its_response(cx: &mut TestAppContext) {
+    let (_runtime, host, _log) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::open(cx, dir.path());
+    ui.import(json!({"info": {"name": "C", "schema": "v2.1.0"}, "item": [{"name": "A", "request": format!("http://{host}/a")}]}));
+    ui.wait_for("GET A");
+    ui.click_label("GET A");
+    ui.wait_for("A");
+    ui.send();
+    ui.click("load-test");
+    ui.wait_for("Load test A");
+    ui.click_label("A");
+    ui.click("request-cookies");
+    ui.until("the cookies open", |w, _| {
+        w.try_find("cookie-domain").is_some()
+    });
+}

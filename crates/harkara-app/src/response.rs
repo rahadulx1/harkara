@@ -1,22 +1,23 @@
 //! The response pane.
 
-use crate::{action_button, colors, preview, tab_button};
+use crate::{action_button, cell, colors, preview, tab_button, LoadTest};
 use gpui_kit::{
     assets::IconName,
     base::TestSupportExt,
     component::{
         button::{Button, ButtonVariants},
         input::{Editor, EditorState, Input, InputEvent, InputState},
+        popover::Popover,
         ActiveTheme, Selectable, Sizable, WindowExt,
     },
     div, img,
     prelude::*,
-    px, uniform_list, AnyElement, ClipboardItem, Context, Entity, HighlightStyle, Image,
-    ImageFormat, ScrollStrategy, SharedString, StyledText, Subscription, UniformListScrollHandle,
-    Window,
+    px, uniform_list, Anchor, AnyElement, App, ClipboardItem, Context, Entity, HighlightStyle,
+    Image, ImageFormat, ScrollStrategy, SharedString, StyledText, Subscription,
+    UniformListScrollHandle, Window,
 };
 use harkara_desk::{assist::json_colors, backend::Outcome, document::Document, preview::Page};
-use harkara_http::{Response, Timing};
+use harkara_http::{Response, SetCookie, Timing};
 use std::{sync::Arc, time::Duration};
 
 /// Bodies up to this size open in an editor, where text can be selected and folded. Larger ones
@@ -83,6 +84,107 @@ fn image_of(response: &Response) -> Option<Arc<Image>> {
     let kind = content_type(response).split(';').next()?.trim();
     let format = ImageFormat::from_mime_type(kind)?;
     Some(Arc::new(Image::from_bytes(format, response.body.to_vec())))
+}
+
+/// The cookies that the response and the redirects before it set. The last one of a name wins.
+fn cookies_of(response: &Response) -> Vec<SetCookie> {
+    let mut found: Vec<SetCookie> = vec![];
+    for exchange in &response.exchanges {
+        for (name, value) in &exchange.response_headers {
+            if name.eq_ignore_ascii_case("set-cookie") {
+                let new = SetCookie::parse(value, &exchange.url);
+                found.retain(|c| {
+                    (&c.name, &c.domain, &c.path) != (&new.name, &new.domain, &new.path)
+                });
+                found.push(new);
+            }
+        }
+    }
+    found
+}
+
+/// A table with a head and visible lines. Each row has a name for screen readers, then its cells.
+/// The cells of the column `copied` have a button that copies them, because long ones are cut off.
+fn grid(
+    columns: &[(&'static str, f32)],
+    rows: Vec<(String, Vec<String>)>,
+    copied: usize,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let border = theme.border;
+    let widths: Vec<f32> = columns.iter().map(|(_, w)| *w).collect();
+    let sized = |i: usize, width: f32, cx: &App| {
+        let mut d = cell(i == 0, cx).px_2().flex_basis(px(0.));
+        d.style().flex_grow = Some(width);
+        d
+    };
+    let head = columns
+        .iter()
+        .enumerate()
+        .map(|(i, (name, width))| sized(i, *width, cx).child(*name));
+    let head = div()
+        .flex()
+        .flex_none()
+        .h(px(28.))
+        .bg(theme.table_head)
+        .border_b_1()
+        .border_color(border)
+        .text_xs()
+        .text_color(theme.table_head_foreground)
+        .children(head);
+    let list = uniform_list("grid", rows.len(), move |range, _, cx| {
+        range
+            .map(|row| {
+                let (label, cells) = &rows[row];
+                let cells = cells.iter().zip(&widths).enumerate().map(|(i, (text, w))| {
+                    let value = text.clone();
+                    sized(i, *w, cx)
+                        .child(div().flex_1().min_w_0().truncate().child(text.clone()))
+                        .when(i == copied, |d| {
+                            d.child(
+                                action_button(("copy-cell", row), IconName::Copy, "Copy the value")
+                                    .xsmall()
+                                    .on_click(move |_, window, cx| {
+                                        let item = ClipboardItem::new_string(value.clone());
+                                        cx.write_to_clipboard(item);
+                                        window.push_notification("Copied", cx);
+                                    }),
+                            )
+                        })
+                });
+                div()
+                    .id(("row", row))
+                    .test_support()
+                    .aria_label(SharedString::from(label.clone()))
+                    .flex()
+                    .w_full()
+                    .h(px(30.))
+                    .border_b_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(border)
+                    .children(cells.collect::<Vec<_>>())
+            })
+            .collect()
+    });
+    // Many columns scroll sideways in a narrow pane instead of being squeezed.
+    let least = if columns.len() > 2 { 820. } else { 0. };
+    div()
+        .id("grid-scroll")
+        .size_full()
+        .overflow_x_scroll()
+        .p_3()
+        .child(
+            div()
+                .size_full()
+                .min_w(px(least))
+                .flex()
+                .flex_col()
+                .child(head.border_t_1().border_l_1().border_r_1())
+                .child(list.flex_1()),
+        )
+        .into_any_element()
 }
 
 impl ResponsePane {
@@ -337,10 +439,6 @@ impl ResponsePane {
                         }
                     },
                 )),
-            )
-            .child(
-                action_button("save-body", IconName::Download, "Save to a file")
-                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
         let page = match self.mode {
             Mode::Preview => self.page.clone(),
@@ -394,29 +492,81 @@ impl ResponsePane {
                 .child(empty)
                 .into_any_element();
         }
-        let border = cx.theme().border;
-        uniform_list("pairs", pairs.len(), move |range, _, _| {
-            range
-                .map(|i| {
-                    let (key, value) = &pairs[i];
+        let pairs: Vec<_> = pairs
+            .into_iter()
+            .map(|(k, v)| (format!("{k}: {v}"), vec![k, v]))
+            .collect();
+        grid(&[("Key", 1.), ("Value", 2.5)], pairs, 1, cx)
+    }
+
+    fn render_cookies(&self, response: &Response, cx: &mut Context<Self>) -> AnyElement {
+        let cookies = cookies_of(response);
+        if cookies.is_empty() {
+            return div()
+                .p_4()
+                .text_color(cx.theme().muted_foreground)
+                .child("The response set no cookies")
+                .into_any_element();
+        }
+        let columns = [
+            ("Name", 1.1),
+            ("Value", 1.6),
+            ("Domain", 1.1),
+            ("Path", 0.7),
+            ("Expires", 2.2),
+            ("HttpOnly", 0.7),
+            ("Secure", 0.7),
+        ];
+        let rows = cookies.into_iter().map(|c| {
+            let (http_only, secure) = (c.http_only.to_string(), c.secure.to_string());
+            let label = format!("Cookie {}={}", c.name, c.value);
+            let cells = vec![
+                c.name, c.value, c.domain, c.path, c.expires, http_only, secure,
+            ];
+            (label, cells)
+        });
+        grid(&columns, rows.collect(), 1, cx)
+    }
+
+    /// The connection and the sizes, behind one button.
+    fn render_network(&self, response: &Response) -> impl IntoElement {
+        let last = response.last();
+        let mut rows = vec![("Protocol", last.version.to_owned())];
+        if let Some(address) = last.remote {
+            rows.push(("Remote address", address.to_string()));
+        }
+        rows.push(("TLS", last.tls.clone().unwrap_or("not used".into())));
+        let connection = if last.reused { "reused" } else { "new" };
+        rows.push(("Connection", connection.into()));
+        rows.push(("Request size", bytes(last.request_size)));
+        rows.push(("Received body", bytes(last.encoded_size)));
+        rows.push(("Decoded body", bytes(response.body.len() as u64)));
+        if response.exchanges.len() > 1 {
+            let count = response.exchanges.len() - 1;
+            rows.push(("Redirects", count.to_string()));
+        }
+        Popover::new("network-details")
+            .anchor(Anchor::TopRight)
+            .trigger(action_button("network", IconName::Globe, "Network").xsmall())
+            .content(move |_, _, cx| {
+                let muted = cx.theme().muted_foreground;
+                let rows = rows.iter().enumerate().map(|(i, (name, value))| {
                     div()
-                        .id(("pair", i))
+                        .id(("network-row", i))
                         .test_support()
-                        .aria_label(SharedString::from(format!("{key}: {value}")))
+                        .aria_label(SharedString::from(format!("{name}: {value}")))
                         .flex()
-                        .h(px(28.))
-                        .items_center()
-                        .px_3()
                         .gap_3()
-                        .border_b_1()
-                        .border_color(border)
-                        .child(div().w(px(240.)).flex_none().truncate().child(key.clone()))
-                        .child(div().flex_1().min_w_0().truncate().child(value.clone()))
-                })
-                .collect()
-        })
-        .size_full()
-        .into_any_element()
+                        .child(div().w(px(110.)).flex_none().text_color(muted).child(*name))
+                        .child(value.clone())
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_xs()
+                    .children(rows.collect::<Vec<_>>())
+            })
     }
 
     fn render_tests(&self, outcome: &Outcome, cx: &mut Context<Self>) -> AnyElement {
@@ -539,21 +689,14 @@ impl Render for ResponsePane {
         let color = match last.status {
             200..=299 => theme.success,
             300..=399 => theme.info,
-            400..=499 => theme.warning,
             _ => theme.danger,
         };
-        let cookies: Vec<_> = last
-            .response_headers
-            .iter()
-            .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
-            .map(|(_, v)| v.split_once('=').unwrap_or((v, "")))
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect();
+        let cookies = cookies_of(response).len();
         let tests = &outcome.execution.assertions;
         let passed = tests.iter().filter(|a| a.passed).count();
         let tests_label = match tests.len() {
             0 => "Tests".into(),
-            n => format!("Tests ({passed}/{n})"),
+            n => format!("Tests {passed}/{n}"),
         };
         let tab = |id: &'static str, label: String, section: Section, cx: &mut Context<Self>| {
             tab_button(id, label, self.section == section).on_click(cx.listener(
@@ -563,24 +706,30 @@ impl Render for ResponsePane {
                 },
             ))
         };
+        let radius = theme.radius;
         let header = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_1()
             .px_2()
-            .h(px(36.))
+            .py_1()
+            .min_h(px(38.))
             .border_b_1()
             .border_color(theme.border)
             .child(tab("response-body", "Body".into(), Section::Body, cx))
             .child(tab(
                 "response-cookies",
-                "Cookies".into(),
+                match cookies {
+                    0 => "Cookies".into(),
+                    n => format!("Cookies {n}"),
+                },
                 Section::Cookies,
                 cx,
             ))
             .child(tab(
                 "response-headers",
-                format!("Headers ({})", last.response_headers.len()),
+                format!("Headers {}", last.response_headers.len()),
                 Section::Headers,
                 cx,
             ))
@@ -591,6 +740,11 @@ impl Render for ResponsePane {
                     .id("status")
                     .test_support()
                     .aria_label(SharedString::from(format!("Status {status}")))
+                    .px_2()
+                    .py_0p5()
+                    .rounded(radius)
+                    .bg(color.opacity(0.18))
+                    .text_xs()
                     .text_color(color)
                     .child(status),
             )
@@ -605,11 +759,28 @@ impl Render for ResponsePane {
                         cx.notify();
                     })),
             )
-            .child(div().text_xs().child(bytes(response.body.len() as u64)));
+            .child(div().text_xs().child(bytes(response.body.len() as u64)))
+            .child(self.render_network(response))
+            .child(
+                Button::new("load-test")
+                    .xsmall()
+                    .icon(IconName::Gauge)
+                    .label("Load test")
+                    .tooltip("Send the saved request with many users at once")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(LoadTest), cx)),
+            )
+            .child(
+                Button::new("save-response")
+                    .xsmall()
+                    .icon(IconName::Download)
+                    .label("Save response")
+                    .tooltip("Save the body to a file")
+                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+            );
         let timing = last.timing;
         let content = match self.section {
             Section::Body => self.render_body(cx),
-            Section::Cookies => self.render_pairs(cookies, "The response set no cookies", cx),
+            Section::Cookies => self.render_cookies(response, cx),
             Section::Headers => self.render_pairs(last.response_headers.clone(), "No headers", cx),
             Section::Tests => self.render_tests(&outcome, cx),
         };

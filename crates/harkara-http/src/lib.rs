@@ -15,7 +15,7 @@ mod tls;
 
 pub use body::Body;
 pub use connect::{Io, Stream};
-pub use cookies::{Cookie, CookieJar};
+pub use cookies::{Cookie, CookieJar, SetCookie};
 pub use multipart::Multipart;
 pub use sse::{EventSink, ServerEvent};
 

@@ -98,3 +98,94 @@ fn convert(c: &cookie_store::Cookie) -> Cookie {
         http_only: c.http_only().unwrap_or(false),
     }
 }
+
+/// A `Set-Cookie` header as the server sent it, whether or not the jar accepted it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetCookie {
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    pub path: String,
+    /// When it ends, in the words of the server.
+    pub expires: String,
+    pub http_only: bool,
+    pub secure: bool,
+}
+
+impl SetCookie {
+    /// `url` fills in the domain and path that the header leaves out.
+    pub fn parse(header: &str, url: &str) -> Self {
+        let mut parts = header.split(';').map(|p| {
+            let (key, value) = p.split_once('=').unwrap_or((p, ""));
+            (key.trim(), value.trim())
+        });
+        let (name, value) = parts.next().unwrap_or_default();
+        let url = Url::parse(url).ok();
+        let folder = url
+            .as_ref()
+            .and_then(|u| u.path().rsplit_once('/'))
+            .map_or("", |(folder, _)| folder);
+        let mut cookie = Self {
+            name: name.into(),
+            value: value.into(),
+            domain: url.as_ref().and_then(Url::host_str).unwrap_or("").into(),
+            path: if folder.is_empty() { "/" } else { folder }.into(),
+            expires: "Session".into(),
+            http_only: false,
+            secure: false,
+        };
+        let mut has_age = false;
+        for (key, value) in parts {
+            match key.to_ascii_lowercase().as_str() {
+                "domain" if !value.is_empty() => {
+                    cookie.domain = value.trim_start_matches('.').into();
+                }
+                "path" if value.starts_with('/') => cookie.path = value.into(),
+                // Max-Age wins over Expires, whichever comes first.
+                "max-age" if value.parse::<i64>().is_ok() => {
+                    cookie.expires = format!("{value} s after the response");
+                    has_age = true;
+                }
+                "expires" if !has_age && !value.is_empty() => cookie.expires = value.into(),
+                "httponly" => cookie.http_only = true,
+                "secure" => cookie.secure = true,
+                _ => {}
+            }
+        }
+        cookie
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SetCookie;
+
+    #[test]
+    fn a_set_cookie_header_is_taken_apart() {
+        let c = SetCookie::parse(
+            "a=b=c; Domain=.x.test; Path=/p; Expires=Wed, 23 Dec 2026 15:14:08 GMT; HttpOnly; secure",
+            "https://api.x.test/",
+        );
+        assert_eq!((&*c.name, &*c.value), ("a", "b=c"));
+        assert_eq!((&*c.domain, &*c.path), ("x.test", "/p"));
+        assert_eq!(c.expires, "Wed, 23 Dec 2026 15:14:08 GMT");
+        assert!(c.http_only && c.secure);
+    }
+
+    #[test]
+    fn missing_attributes_come_from_the_url() {
+        let c = SetCookie::parse("a=1", "https://x.test/one/two?q=/z");
+        assert_eq!((&*c.domain, &*c.path), ("x.test", "/one"));
+        assert_eq!(c.expires, "Session");
+        assert!(!c.http_only && !c.secure);
+        assert_eq!(SetCookie::parse("a=1", "https://x.test").path, "/");
+    }
+
+    #[test]
+    fn max_age_wins_over_expires() {
+        for header in ["a=1; Max-Age=60; Expires=x", "a=1; Expires=x; Max-Age=60"] {
+            let c = SetCookie::parse(header, "http://h/");
+            assert_eq!(c.expires, "60 s after the response");
+        }
+    }
+}
